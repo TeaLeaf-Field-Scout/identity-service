@@ -1,0 +1,253 @@
+﻿import { Inject, Injectable } from '@nestjs/common';
+import { and, eq, gt, isNull, sql, inArray, or } from 'drizzle-orm';
+import { DATABASE, type Database } from '../database/database.provider';
+import {
+  users as u,
+  sessions as s,
+  accountPermissions as m,
+  passwordProofs,
+  managementEvents as events,
+  scopedGrants as g,
+  assignments as a,
+  divisions as d,
+} from '../database/schema';
+import { eligibleV1, manageUsers, reviewKeys } from '../../domain/permissions';
+import {
+  businessId,
+  transitionAllowed,
+  type NewAccount,
+  type Target,
+} from '../../domain/accounts';
+import {
+  Denied,
+  Conflict,
+  type AccountsStore,
+  type ReviewGrant,
+} from '../../application/ports/accounts.port';
+import type { Principal } from '../../application/ports/access.port';
+import type { Proof } from '../../application/ports/password-store.port';
+type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
+@Injectable()
+export class DrizzleAccountsRepository implements AccountsStore {
+  constructor(@Inject(DATABASE) private readonly db: Database) {}
+  private async authorize(tx: Tx, actor: Principal) {
+    if (!eligibleV1('Identity', 'ADMINISTRATOR', manageUsers))
+      throw new Denied();
+    const [row] = await tx
+      .select({ id: u.id })
+      .from(u)
+      .innerJoin(s, eq(s.userId, u.id))
+      .innerJoin(m, eq(m.userId, u.id))
+      .where(
+        and(
+          eq(u.id, actor.userId),
+          eq(u.role, 'ADMINISTRATOR'),
+          eq(u.isActive, true),
+          eq(s.version, u.authorizationVersion),
+          eq(s.id, actor.sessionId),
+          gt(s.expiresAt, sql`clock_timestamp()`),
+          isNull(s.revokedAt),
+          eq(m.permission, manageUsers),
+          isNull(m.revokedAt),
+        ),
+      )
+      .for('share', { of: u });
+    if (!row) throw new Denied();
+  }
+  review(
+    actor: Principal,
+    id: string,
+    update?: { version: number; grants: ReviewGrant[] },
+  ) {
+    return this.db.transaction(async (tx) => {
+      await this.authorize(tx, actor);
+      if (id === actor.userId) throw new Denied();
+      const [user] = await tx
+        .select({
+          version: u.authorizationVersion,
+          role: u.role,
+          active: u.isActive,
+        })
+        .from(u)
+        .where(eq(u.id, id))
+        .for('update');
+      if (!user || user.role !== 'SUPERVISOR') throw new Conflict();
+      if (update) {
+        if (
+          update.grants.some(
+            (item) => !eligibleV1('Review', user.role, item.permission),
+          ) ||
+          update.version !== user.version ||
+          (!user.active && update.grants.length)
+        )
+          throw new Conflict();
+        const previous = tx
+          .select({ id: a.id })
+          .from(a)
+          .where(and(eq(a.userId, id), isNull(a.revokedAt)));
+        await tx
+          .update(g)
+          .set({ revokedAt: sql`now()` })
+          .where(
+            and(
+              inArray(g.assignmentId, previous),
+              inArray(g.permission, [...reviewKeys]),
+              isNull(g.revokedAt),
+            ),
+          );
+        const seen = new Set<string>();
+        for (const item of update.grants) {
+          const key = [item.permission, item.estateId, item.divisionId]
+            .join(':')
+            .toLowerCase();
+          const expiresAt = item.expiresAt ? new Date(item.expiresAt) : null;
+          if (
+            seen.has(key) ||
+            (expiresAt && !(expiresAt.getTime() > Date.now()))
+          )
+            throw new Conflict();
+          seen.add(key);
+          const [pair] = await tx
+            .select({ id: d.id })
+            .from(d)
+            .where(
+              and(eq(d.id, item.divisionId), eq(d.estateId, item.estateId)),
+            );
+          if (!pair) throw new Conflict();
+          let [assignment] = await tx
+            .select({ id: a.id })
+            .from(a)
+            .where(
+              and(
+                eq(a.userId, id),
+                eq(a.estateId, item.estateId),
+                eq(a.divisionId, item.divisionId),
+                isNull(a.revokedAt),
+              ),
+            )
+            .limit(1);
+          if (!assignment)
+            [assignment] = await tx
+              .insert(a)
+              .values({
+                userId: id,
+                estateId: item.estateId,
+                divisionId: item.divisionId,
+              })
+              .returning({ id: a.id });
+          await tx.insert(g).values({
+            assignmentId: assignment.id,
+            permission: item.permission,
+            expiresAt,
+          });
+        }
+        await tx.insert(events).values({
+          userId: id,
+          actorId: actor.userId,
+          event: 'review_grants',
+        });
+      }
+      const [current] = await tx
+        .select({ version: u.authorizationVersion })
+        .from(u)
+        .where(eq(u.id, id));
+      const grants = await tx
+        .select({
+          estateId: a.estateId,
+          divisionId: a.divisionId,
+          permission: g.permission,
+          expiresAt: g.expiresAt,
+        })
+        .from(a)
+        .innerJoin(g, eq(g.assignmentId, a.id))
+        .where(
+          and(
+            eq(a.userId, id),
+            isNull(a.revokedAt),
+            isNull(g.revokedAt),
+            inArray(g.permission, [...reviewKeys]),
+            or(isNull(g.expiresAt), gt(g.expiresAt, sql`now()`)),
+          ),
+        );
+      return { ...current, grants };
+    });
+  }
+  create(
+    actor: Principal,
+    account: NewAccount,
+    passwordHash: string,
+    proof: Proof,
+  ) {
+    return this.db.transaction(async (tx) => {
+      await this.authorize(tx, actor);
+      for (;;) {
+        const result = await tx.execute<{ n: string }>(
+          sql`select nextval('public.company_user_numbers')::text as n`,
+        );
+        const companyUserId = businessId('USR', result.rows[0].n);
+        const [user] = await tx
+          .insert(u)
+          .values({
+            fullName: account.fullName,
+            email: account.email,
+            role: account.role,
+            passwordHash,
+            companyUserId,
+            isActive: false,
+            inactiveReason: 'pending',
+          })
+          .onConflictDoNothing({ target: u.companyUserId })
+          .returning({ id: u.id, version: u.authorizationVersion });
+        if (!user) continue;
+        await tx.insert(passwordProofs).values({
+          ...proof,
+          userId: user.id,
+          version: user.version,
+          purpose: 'activation',
+        });
+        await tx
+          .insert(events)
+          .values({ userId: user.id, actorId: actor.userId, event: 'create' });
+        return { id: user.id, companyUserId };
+      }
+    });
+  }
+  transition(actor: Principal, id: string, target: Target) {
+    return this.db.transaction(async (tx) => {
+      await this.authorize(tx, actor);
+      const [row] = await tx
+        .select({ active: u.isActive, reason: u.inactiveReason })
+        .from(u)
+        .where(eq(u.id, id))
+        .for('update');
+      if (!row || !transitionAllowed(row.active, row.reason, target))
+        throw new Conflict();
+      await tx
+        .insert(events)
+        .values({ userId: id, actorId: actor.userId, event: target });
+      await tx
+        .update(u)
+        .set({
+          isActive: target === 'active',
+          inactiveReason: target === 'active' ? null : target,
+          updatedAt: sql`now()`,
+          authorizationVersion: sql`${u.authorizationVersion}+1`,
+        })
+        .where(eq(u.id, id));
+    });
+  }
+  revoke(actor: Principal, id: string) {
+    return this.db.transaction(async (tx) => {
+      await this.authorize(tx, actor);
+      if (!(await tx.select({ id: u.id }).from(u).where(eq(u.id, id))).length)
+        throw new Conflict();
+      await tx
+        .insert(events)
+        .values({ userId: id, actorId: actor.userId, event: 'revoke' });
+      await tx
+        .update(s)
+        .set({ revokedAt: sql`now()` })
+        .where(and(eq(s.userId, id), isNull(s.revokedAt)));
+    });
+  }
+}

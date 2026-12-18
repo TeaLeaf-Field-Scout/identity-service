@@ -1,12 +1,3 @@
-# Identity contracts
+# Identity HTTP contracts
 
-This directory is reserved for reviewed API specifications and consumer guidance.
-The reference set remains in the existing Identity development workspace.
-
-| Reference | Status |
-| --- | --- |
-| Identity Integration Package v1.5.0 | Current baseline |
-| Identity v2 OpenAPI | Proposed |
-| Capture Revision 7.3 | Conditional P0 design concurrence |
-
-Only the starter greeting is available. No Identity endpoints are implemented. See [outstanding decisions](../docs/APPROVAL-STATUS.md).
+The [v1 snapshot](../identity.openapi.json) covers 26 operations and 32 component schemas. Use the [route registry](V1-REGISTRY.md) to locate response variants. The candidate documents database readiness 503 alongside 200. The shared v1.5.0 package is unchanged. Its proposed v2 evaluator is unavailable here. See [approval limits](../docs/APPROVAL-STATUS.md).

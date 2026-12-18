@@ -1,6 +1,6 @@
 # Identity and Capture approval status
 
-16 December 2026
+18 December 2026
 
 Identity Integration Package **v1.5.0** is the baseline. Capture API **Revision 7.3**,
 P0 DTO draft 6 and state design draft 4 are the current design references.
@@ -17,9 +17,7 @@ All four Capture permissions remain operationally disabled.
 - `capture.observation.read_scoped`
 - `capture.quarantine.inspect`
 
-Disease Expert access remains disabled. This repository contains no Phase 11G
-integration, authorization evaluator, JWT or JWKS implementation, permission
-seeds, storage configuration or event publisher.
+Disease Expert access remains disabled. This feature branch migrates existing Identity v1 only. HS256 remains the active profile. Review v1 requires separate configuration. The v2 evaluator, RS256 and mTLS experiments remain test-only. No Phase 11G operations, live JWKS, permission seeding, Capture storage, message delivery or publishing are enabled.
 
 ## Outstanding blockers
 
@@ -31,3 +29,7 @@ seeds, storage configuration or event publisher.
 6. Obtain separate operational implementation approval before introducing schemas, endpoints, storage adoption, live integration or permission activation.
 
 This record summarizes existing decisions. It grants no implementation authority.
+
+## Foundation publication gate
+
+The local audit covers the v1 foundation only. Publication, pull request creation, merge and deployment await separate approval. Before merge, review the remaining [development findings](SECURITY.md) and require hosted CI evidence. Local runtime verification supplies no authorization to activate downstream features.

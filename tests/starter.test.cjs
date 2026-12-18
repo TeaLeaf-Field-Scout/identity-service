@@ -1,10 +1,15 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { NestFactory } = require('@nestjs/core');
-const { AppModule } = require('../dist/app.module.js');
+const { Test } = require('@nestjs/testing');
+const { AppController } = require('../dist/app.controller.js');
+const { AppService } = require('../dist/app.service.js');
 
-test('the starter responds on GET /', async (t) => {
-  const app = await NestFactory.create(AppModule, { logger: false });
+void test('the starter responds on GET /', async (t) => {
+  const moduleRef = await Test.createTestingModule({
+    controllers: [AppController],
+    providers: [AppService],
+  }).compile();
+  const app = moduleRef.createNestApplication();
   t.after(() => app.close());
   await app.listen(0, '127.0.0.1');
   const response = await fetch(await app.getUrl(), {
