@@ -1,0 +1,46 @@
+# Dependencies, build output and test artifacts
+node_modules/
+dist/
+coverage/
+.nyc_output/
+*.tsbuildinfo
+*.log
+
+# Local configuration and credentials
+.env
+.env.*
+*.env
+*.env.*
+!/.env.example
+.envrc
+.npmrc
+secrets/
+.secrets/
+credentials/
+credentials.json
+*.pem
+*.key
+*.pfx
+*.p12
+*.crt
+*.cer
+*.jwk
+*.jwks
+*.jwt
+*.token
+*.secret
+tokens.json
+recovery-codes*
+
+# Local databases and backups
+pgdata/
+backups/
+*.dump
+*.backup
+*.sql.gz
+
+# Editor and OS files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
