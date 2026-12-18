@@ -1,0 +1,29 @@
+name: Identity verification
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run check:migrations
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run build
+      - run: npm run test:starter
+      - run: npm test -- --runInBand
+      - run: npm run test:e2e -- --runInBand
+      - run: docker pull postgres:17
+      - run: npm run test:postgres
+      - run: npm audit --omit=dev --audit-level=high

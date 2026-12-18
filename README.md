@@ -1,53 +1,41 @@
 # TeaLeaf Field Scout Identity Service
 
-This initial baseline is a NestJS 12 application using TypeScript, Express and npm.
-Its only route is the Nest starter greeting at `GET /`. It has no database,
-authentication, authorization, signing, event publishing or downstream integrations.
+Local migration candidate from the reviewed Identity v1 working tree. The published starter at 3417b81 remains the base. This branch implements company login, persisted sessions, Administrator MFA, password lifecycle, account controls, Supervisor Review grants and database readiness. Delivery and event publishing are disabled. No live service credentials or database are bundled.
 
-## Run locally
+## Verify a checkout
 
-Use Node.js 24 or 26 and npm 11. Run these commands in the repository root.
+Use Node.js 26 and npm 11. Run from this directory. No application environment file is needed for tests.
 
 ```powershell
-npm ci
-npm run build
-npm start
-```
-
-The application listens on `127.0.0.1:3000` by default. If the separate
-development backend already uses that port, set `$env:PORT = '3100'` before
-starting. In another terminal, check the selected port.
-
-```powershell
-Invoke-RestMethod http://127.0.0.1:3000/
-```
-
-The expected response is `Hello World!`. No credentials or external services
-are needed. The optional local environment file is documented in
-[.env.example](.env.example). Stop the application with Ctrl+C.
-
-## Validate
-
-```powershell
+npm ci --ignore-scripts
+npm run check:migrations
 npm run typecheck
-npm test
+npm run lint
+npm run build
+npm run test:starter
+npm test -- --runInBand
+npm run test:e2e -- --runInBand
 ```
 
-The test command builds the project and checks the starter route on an
-ephemeral loopback port using Node's test runner. For development, run
-`npm run build -- --watch` in one terminal and `npm run start:dev` in another
-after the first build completes.
+With Docker available and the postgres:17 image present, run `npm run test:postgres` for the suites skipped by the ordinary HTTP run. See [test evidence](docs/TESTING.md) for isolation requirements.
 
-## Layout
+## Local development
 
-| Directory | Purpose |
+Follow [environment setup](docs/ENVIRONMENT.md) and [database provisioning](docs/DATABASE.md) for a separate development instance. Run `npm run start:dev` for watch mode or `npm run build` followed by `npm run start:prod` for compiled code. The latter command does not select the environment. The example uses loopback port 3001.
+
+- GET / returns the original starter greeting.
+- GET /api/v1/health checks process liveness.
+- GET /api/v1/health/database executes a readiness query. See the [v1 registry](contracts/V1-REGISTRY.md).
+- Development Swagger is available at /api/docs when NODE_ENV is development.
+
+## Repository guide
+
+| Location | Purpose |
 | --- | --- |
-| `src/` | Bootstrap, starter module, controller and service |
-| `tests/` | Starter HTTP smoke test |
-| `dist/` | Generated JavaScript, ignored by Git |
-| `contracts/` | [Contract references](contracts/README.md) |
-| `docs/` | [Approval status and unresolved decisions](docs/APPROVAL-STATUS.md) |
-| `migrations/`, `scripts/`, `.github/workflows/` | Reserved directories with no executable content |
+| src | [Nest architecture and boundaries](docs/ARCHITECTURE.md) |
+| drizzle, scripts | Seven immutable migrations, metadata, provisioning and integrity checks |
+| tests, integration | Regression tests and isolated transport/signing fixtures |
+| contracts | [API contracts](contracts/README.md) and [frontend integration](docs/FRONTEND.md) |
+| docs | [Security](docs/SECURITY.md), [approval status](docs/APPROVAL-STATUS.md), [migration traceability](docs/MIGRATION.md) and [review description](docs/PR-DRAFT.md) |
 
-The full Identity development workspace and its history are separate.
-The starter test does not exercise the proposed Capture or Identity contracts.
+The reserved migrations directory is a starter marker. Drizzle reads only drizzle/. No seed, deployment, real enrollment or event dispatch runs during installation or startup.
