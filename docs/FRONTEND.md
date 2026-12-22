@@ -2,7 +2,7 @@
 
 For direct development use VITE_DATA_SOURCE=api where supported and VITE_API_BASE_URL=http://127.0.0.1:3001/api/v1. Align the API port explicitly with PORT. Older examples use 3000. Set WEB_APP_ORIGIN to the exact browser origin such as http://localhost:5173. Fixture mode cannot verify live authorization. Never put server secrets in Vite settings.
 
-The reviewed frontend-shared-publish HTTP adapter supports immediate non-Administrator Web login and bearer GET /auth/me. Logout there only clears local state. The tealeaf-web adapters still report pending flows for MFA, logout and administration. No frontend was edited or tested live.
+The companion Web integration branch is based on TeaLeaf-Field-Scout/Frontend- main at 78812ad. It uses the existing v1 endpoints without modifying the server contract. Independent disposable Supervisor browser verification covered login, context, sessions and password change. Web Administrator scenarios have transport tests only. Permanent account provisioning and delivery remain separate decisions.
 
 1. POST /auth/login with companyUserId and password. Web is the default application. FIELD_WORKER uses Mobile. Handle all three 200 variants from the [registry](../contracts/V1-REGISTRY.md).
 2. Only establish a session after receiving credentials. Complete challenges through /auth/mfa/verify. Enrollment requires separate operator authorization, start and confirmation. Show recovery codes privately once. Never persist setup material in browser logs.
@@ -17,12 +17,12 @@ Use http://127.0.0.1:3001/api/v1 on the development host for both applications. 
 
 | Flow | Server contract | Client readiness |
 | --- | --- | --- |
-| Web sign-in | POST /auth/login with companyUserId, password and optional application web | Partial in the shared adapter. Immediate login only |
+| Web sign-in | POST /auth/login with companyUserId, password and optional application web | Supervisor verified on disposable instance |
 | Worker | The same route requires application mobile for FIELD_WORKER | Server authentication available. Device and Capture authorization blocked |
-| Administrator | Web sign-in may return mfa_required or mfa_enrollment_required | Server supported with configured keys. Web flows pending |
-| Sessions | Bearer GET /auth/me and GET /auth/sessions | Shared adapter supports profile. Session controls pending |
-| Administration | Explicit management permission plus Administrator MFA | HTTP wiring pending. Invitation delivery blocked |
-| Password lifecycle | Proof-based activation and reset, authenticated password change | Delivery blocked. Full browser integration unverified |
+| Administrator | Web sign-in may return mfa_required or mfa_enrollment_required | Web challenge, recovery and enrollment implemented. Live operator verification pending |
+| Sessions | Bearer GET /auth/me and GET /auth/sessions | Profile, session list, individual and global logout verified |
+| Administration | Explicit management permission plus Administrator MFA | UUID status, session revoke and Review reads wired. Live Administrator pending. Invitations blocked |
+| Password lifecycle | Proof-based activation and reset, authenticated password change | Password change verified. Delivery blocked |
 
 ### Authentication state machine
 
