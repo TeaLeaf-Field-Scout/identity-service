@@ -50,6 +50,13 @@
       "when": 1797275409887,
       "tag": "0006_review_management",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797275409888,
+      "tag": "0007_identity_operator_audit",
+      "breakpoints": true
     }
   ]
 }

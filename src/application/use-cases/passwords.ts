@@ -2,7 +2,10 @@
 import { MfaError } from './administrator-mfa.use-case';
 import { randomBytes, randomInt, createHash, createHmac } from 'node:crypto';
 import type { PasswordStore } from '../ports/password-store.port';
-import type { IdentityDelivery } from '../ports/delivery.port';
+import {
+  IdentityDeliveryError,
+  type IdentityDelivery,
+} from '../ports/delivery.port';
 import type { PasswordHasher } from '../ports/password-hasher.port';
 import { LoginUseCase, InvalidCredentialsError } from './login.use-case';
 export const digest = (token: string) =>
@@ -37,15 +40,23 @@ export class Passwords {
       throw new MfaError('TOO_MANY_ATTEMPTS');
     const { token, record } = proof(10);
     const code = randomInt(1000000).toString().padStart(6, '0');
-    const id = await this.store.request(
+    const recipient = await this.store.request(
       companyUserId,
       record,
       this.code(token, code),
     );
-    if (id)
-      void this.delivery
-        .sendRecoveryCode(id, code, record.expiresAt)
-        .catch(() => undefined);
+    if (recipient) {
+      try {
+        await this.delivery.sendRecoveryCode(
+          recipient.userId,
+          recipient.email,
+          code,
+          record.expiresAt,
+        );
+      } catch (error) {
+        if (!(error instanceof IdentityDeliveryError)) throw error;
+      }
+    }
     return {
       recoveryId: token,
       codeExpiresAt: record.expiresAt,

@@ -1,6 +1,8 @@
 # Security review
 
-Keep real configuration outside version control. Use separate database roles, signing, MFA and Review secrets. Redact bearer headers, challenges, recovery codes, OTPs and setup links from telemetry. Require Administrator MFA and explicit management authority. Maintain active account, session, audience and authorization-version checks. No password-only enrollment or automatic grants. Delivery remains disabled. Do not use invitation or recovery delivery in production.
+Keep real configuration outside version control. Use separate database roles, signing, MFA, Review and operator secrets. Redact bearer headers, challenges, recovery codes, OTPs, activation proofs, MFA grants and setup links from telemetry. Require Administrator MFA and explicit management authority. Maintain active account, session, audience and authorization-version checks. No password-only enrollment or automatic grants. Delivery remains disabled until explicitly configured. Production SMTP requires TLS and a deliberate approval setting; development recipients are exact-allowlisted and local only. Automated tests cannot enable SMTP.
+
+The operator role has no direct table privileges. Its approved functions serialize first-Administrator creation, retain only proof digests, bind grants to an active Administrator and registered address, expire grants after five minutes, and audit issuance/revocation. The operator CLI never prints grant values and sends them only to the registered address after out-of-band recipient verification. If delivery fails, the CLI attempts immediate revocation and reports when that revocation cannot be confirmed.
 
 The v1 HS256 key stays inside Identity. No JWKS publication, RS256 issuance, mTLS service rollout or device authority is approved. The common evaluator compiles but has no operational route. Test-only cryptographic fixtures cannot establish production trust. Follow [approval limits](APPROVAL-STATUS.md).
 

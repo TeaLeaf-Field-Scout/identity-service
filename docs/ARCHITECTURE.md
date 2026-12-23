@@ -6,7 +6,9 @@ NestJS 12 with Express loads AppModule, DatabaseModule, AuthModule and health en
 
 Login verifies company ID and password against an active user. FIELD_WORKER requires Mobile. All other supported login roles use Web. HS256 uses an issuer and distinct audience per channel. The bearer binds the internal user and persisted session to authorization version, expiry and authentication methods. Verify current account, role and session on protected requests. Administrator sessions also require the current MFA factor version. Changes to role, active state, password or grants invalidate older versions. Logout revokes the current session. No refresh endpoint exists.
 
-Administrator enrollment requires independent authorization. Keep TOTP enrollment and one-use recovery values private. No seed or original workstation operator is installed. Activation, reset and password changes use existing proof and password policies. The DELIVERY provider is null, so invitation creation and recovery initiation cannot send messages. Do not advertise complete email recovery.
+Administrator enrollment requires independent authorization. Keep TOTP enrollment, one-use recovery values and operator-issued grants private. The bootstrap CLI uses a separate operator database role whose only application access is execution of narrowly scoped security-definer functions; the runtime role cannot issue grants or read operator audit records. Operator actions are account-bound, audited and never return grant plaintext to the CLI. See [operator operations](OPERATOR-OPERATIONS.md).
+
+Activation, reset and password changes use existing proof and password policies. Delivery defaults to disabled. An explicitly configured SMTP adapter supports activation, recovery and private Administrator-grant email; development delivery is restricted to loopback SMTP and exact allowlisted recipients. Production delivery requires explicit approval and TLS. No provider is selected automatically, and automated tests reject SMTP configuration.
 
 ## Authorization
 

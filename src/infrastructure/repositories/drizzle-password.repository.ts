@@ -30,11 +30,15 @@ export class DrizzlePasswordRepository implements PasswordStore {
   request(company: string, proof: Proof, codeDigest: string) {
     return this.db.transaction(async (tx) => {
       const [user] = await tx
-        .select({ userId: u.id, version: u.authorizationVersion })
+        .select({
+          userId: u.id,
+          version: u.authorizationVersion,
+          email: u.email,
+        })
         .from(u)
         .where(and(eq(u.companyUserId, company), eq(u.isActive, true)))
         .for('update');
-      if (!user) return;
+      if (!user?.email) return;
       await tx
         .update(p)
         .set({ consumedAt: sql`now()` })
@@ -47,8 +51,14 @@ export class DrizzlePasswordRepository implements PasswordStore {
         );
       await tx
         .insert(p)
-        .values({ ...proof, ...user, purpose: 'otp', codeDigest });
-      return user.userId;
+        .values({
+          ...proof,
+          userId: user.userId,
+          version: user.version,
+          purpose: 'otp',
+          codeDigest,
+        });
+      return { userId: user.userId, email: user.email };
     });
   }
   exchange(digest: string, codeDigest: string, reset: Proof) {

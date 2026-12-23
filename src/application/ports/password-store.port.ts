@@ -6,7 +6,7 @@ export interface PasswordStore {
     companyUserId: string,
     proof: Proof,
     codeDigest: string,
-  ): Promise<string | undefined>;
+  ): Promise<{ userId: string; email: string } | undefined>;
   exchange(digest: string, codeDigest: string, reset: Proof): Promise<boolean>;
   inspect(
     digest: string,

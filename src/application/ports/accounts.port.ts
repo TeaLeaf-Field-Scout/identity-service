@@ -31,6 +31,7 @@ export interface AccountsStore {
     hash: string,
     proof: Proof,
   ): Promise<{ id: string; companyUserId: string }>;
+  cancelPending(actor: Principal, userId: string): Promise<void>;
   transition(actor: Principal, id: string, target: Target): Promise<void>;
   revoke(actor: Principal, id: string): Promise<void>;
 }

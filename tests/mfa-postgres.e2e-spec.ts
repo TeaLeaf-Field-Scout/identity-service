@@ -59,12 +59,17 @@ testSuite('Administrator MFA with isolated PostgreSQL', () => {
     })
       .overrideProvider(DELIVERY)
       .useValue({
-        sendActivation: async (user: string, token: string) => {
+        sendActivation: async (user: string, _email: string, token: string) => {
           invitations.set(user, token);
         },
-        sendRecoveryCode: async (_user: string, code: string) => {
+        sendRecoveryCode: async (
+          _user: string,
+          _email: string,
+          code: string,
+        ) => {
           otp = code;
         },
+        sendMfaEnrollmentGrant: async () => {},
       })
       .compile();
     app = module.createNestApplication();
@@ -106,6 +111,41 @@ testSuite('Administrator MFA with isolated PostgreSQL', () => {
       .send(credentials)
       .expect(403)
       .expect('Cache-Control', 'no-store');
+    const expiredGrant = randomBytes(32).toString('base64url');
+    await db.query(
+      "INSERT INTO mfa_enrollment_grants (digest,user_id,purpose,issued_at,expires_at) VALUES ($1,$2,'initial',now()-interval '2 minutes',now()-interval '1 minute')",
+      [createHash('sha256').update(expiredGrant).digest('hex'), id],
+    );
+    await http()
+      .post(base + '/login')
+      .send({ ...credentials, enrollmentAuthorization: expiredGrant })
+      .expect(403);
+    const otherAdmin = randomUUID();
+    const otherGrant = randomBytes(32).toString('base64url');
+    await db.query(
+      "INSERT INTO users (id,company_user_id,full_name,password_hash,role) VALUES ($1,$2,'Other synthetic admin','synthetic-placeholder','ADMINISTRATOR')",
+      [otherAdmin, `TEST-${otherAdmin}`],
+    );
+    await db.query(
+      "INSERT INTO mfa_enrollment_grants (digest,user_id,purpose,expires_at) VALUES ($1,$2,'initial',now()+interval '1 minute')",
+      [createHash('sha256').update(otherGrant).digest('hex'), otherAdmin],
+    );
+    await http()
+      .post(base + '/login')
+      .send({ ...credentials, enrollmentAuthorization: otherGrant })
+      .expect(403);
+    const wrongPurposeGrant = randomBytes(32).toString('base64url');
+    await db.query(
+      "INSERT INTO mfa_enrollment_grants (digest,user_id,purpose,expires_at) VALUES ($1,$2,'reset',now()+interval '1 minute')",
+      [
+        createHash('sha256').update(wrongPurposeGrant).digest('hex'),
+        id,
+      ],
+    );
+    await http()
+      .post(base + '/login')
+      .send({ ...credentials, enrollmentAuthorization: wrongPurposeGrant })
+      .expect(403);
     const old = new JwtService().sign(
       {},
       {
@@ -221,10 +261,13 @@ testSuite('Administrator MFA with isolated PostgreSQL', () => {
     const [account] = accounts;
     supervisorId = account.id;
     const activationToken = invitations.get(account.id);
-    await http()
+    const verification = await http()
       .post(base + '/activation/verify')
       .send({ activationToken })
       .expect(200);
+    expect(verification.body).toMatchObject({
+      requiresMfaEnrollment: false,
+    });
     const complete = () =>
       http()
         .post(base + '/activation/complete')
@@ -259,6 +302,24 @@ testSuite('Administrator MFA with isolated PostgreSQL', () => {
       .set('Authorization', token)
       .expect(401);
     const current = await login();
+    const enrollmentAttempt = randomBytes(32).toString('base64url');
+    await db.query(
+      "INSERT INTO mfa_attempts (digest,user_id,purpose,version,expires_at) VALUES ($1,$2,'enrollment',0,now()+interval '1 minute')",
+      [createHash('sha256').update(enrollmentAttempt).digest('hex'), supervisorId],
+    );
+    await http()
+      .post(base + '/mfa/enrollment/start')
+      .send({ enrollmentId: enrollmentAttempt })
+      .expect(410);
+    const loginAttempt = randomBytes(32).toString('base64url');
+    await db.query(
+      "INSERT INTO mfa_attempts (digest,user_id,purpose,version,expires_at) VALUES ($1,$2,'login',0,now()+interval '1 minute')",
+      [createHash('sha256').update(loginAttempt).digest('hex'), supervisorId],
+    );
+    await http()
+      .post(base + '/mfa/verify')
+      .send({ challengeId: loginAttempt, code: '123456' })
+      .expect(410);
     const forgot = await http()
       .post(base + '/password/forgot')
       .send({ companyUserId: account.companyUserId })
@@ -288,6 +349,58 @@ testSuite('Administrator MFA with isolated PostgreSQL', () => {
       .set('Authorization', current)
       .expect(401);
   }, 30000);
+
+  it('activates an Administrator without creating a session before MFA enrollment', async () => {
+    const created = await http()
+      .post('/api/v1/accounts')
+      .set('Authorization', 'Bearer ' + accessToken)
+      .send({
+        fullName: 'Synthetic Activated Administrator',
+        email: 'synthetic.admin@example.invalid',
+        role: 'ADMINISTRATOR',
+      })
+      .expect(201);
+    const account = created.body as { id: string; companyUserId: string };
+    const activationToken = invitations.get(account.id);
+    const verification = await http()
+      .post(base + '/activation/verify')
+      .send({ activationToken })
+      .expect(200);
+    expect(verification.body).toMatchObject({
+      requiresMfaEnrollment: true,
+    });
+    await http()
+      .post(base + '/activation/complete')
+      .send({
+        activationToken,
+        newPassword: credentials.password,
+      })
+      .expect(200)
+      .expect({ status: 'activated' });
+    await http()
+      .post(base + '/login')
+      .send({ ...credentials, companyUserId: account.companyUserId })
+      .expect(403);
+
+    const grant = randomBytes(32).toString('base64url');
+    await db.query(
+      "INSERT INTO mfa_enrollment_grants (digest,user_id,purpose,expires_at) VALUES ($1,$2,'initial',now()+interval '1 minute')",
+      [createHash('sha256').update(grant).digest('hex'), account.id],
+    );
+    const login = await http()
+      .post(base + '/login')
+      .send({
+        ...credentials,
+        companyUserId: account.companyUserId,
+        enrollmentAuthorization: grant,
+      })
+      .expect(200);
+    expect(login.body).toMatchObject({
+      status: 'mfa_enrollment_required',
+      enrollment: { enrollmentId: expect.any(String) },
+    });
+    expect(login.body.accessToken).toBeUndefined();
+  });
 
   it('requires a live Review grant and exact pair, rejects cross-account revocation, and emits invalidations', async () => {
     const user = (
