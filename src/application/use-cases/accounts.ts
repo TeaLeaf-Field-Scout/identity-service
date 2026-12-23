@@ -2,7 +2,10 @@
 import type { Principal } from '../ports/access.port';
 import type { AccountsStore, ReviewGrant } from '../ports/accounts.port';
 import type { PasswordHasher } from '../ports/password-hasher.port';
-import type { IdentityDelivery } from '../ports/delivery.port';
+import {
+  IdentityDeliveryError,
+  type IdentityDelivery,
+} from '../ports/delivery.port';
 import type { NewAccount, Target } from '../../domain/accounts';
 import { proof } from './passwords';
 export class Accounts {
@@ -28,11 +31,18 @@ export class Accounts {
       await this.hasher.hash(randomBytes(32).toString('base64url')),
       invitation.record,
     );
-    await this.delivery.sendActivation(
-      account.id,
-      invitation.token,
-      invitation.record.expiresAt,
-    );
+    try {
+      await this.delivery.sendActivation(
+        account.id,
+        input.email,
+        invitation.token,
+        invitation.record.expiresAt,
+      );
+    } catch (error) {
+      if (!(error instanceof IdentityDeliveryError)) throw error;
+      await this.store.cancelPending(actor, account.id);
+      throw error;
+    }
     return { ...account, status: 'pending' };
   }
   transition(actor: Principal, id: string, target: Target) {

@@ -212,6 +212,41 @@ export class DrizzleAccountsRepository implements AccountsStore {
       }
     });
   }
+  cancelPending(actor: Principal, id: string) {
+    return this.db.transaction(async (tx) => {
+      await this.authorize(tx, actor);
+      const [user] = await tx
+        .select({ active: u.isActive, reason: u.inactiveReason })
+        .from(u)
+        .where(eq(u.id, id))
+        .for('update');
+      if (!user || user.active || user.reason !== 'pending')
+        throw new Conflict();
+      await tx
+        .update(passwordProofs)
+        .set({ consumedAt: sql`clock_timestamp()` })
+        .where(
+          and(
+            eq(passwordProofs.userId, id),
+            isNull(passwordProofs.consumedAt),
+          ),
+        );
+      await tx.insert(events).values({
+        userId: id,
+        actorId: actor.userId,
+        event: 'deactivated',
+      });
+      await tx
+        .update(u)
+        .set({
+          isActive: false,
+          inactiveReason: 'deactivated',
+          authorizationVersion: sql`${u.authorizationVersion}+1`,
+          updatedAt: sql`clock_timestamp()`,
+        })
+        .where(eq(u.id, id));
+    });
+  }
   transition(actor: Principal, id: string, target: Target) {
     return this.db.transaction(async (tx) => {
       await this.authorize(tx, actor);

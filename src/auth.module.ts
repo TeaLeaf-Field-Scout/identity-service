@@ -24,6 +24,8 @@ import {
 } from './application/ports/password-store.port';
 import type { IdentityDelivery } from './application/ports/delivery.port';
 import { DrizzlePasswordRepository } from './infrastructure/repositories/drizzle-password.repository';
+import { readIdentityDeliveryConfig } from './infrastructure/delivery/delivery-config';
+import { SmtpIdentityDelivery } from './infrastructure/delivery/smtp-identity-delivery';
 import {
   LOGIN_PROTECTION,
   type LoginProtection,
@@ -127,7 +129,14 @@ import { MfaController } from './presentation/controllers/mfa.controller';
       inject: [ACCESS],
       useFactory: (access: AccessStore) => new Authorization(access),
     },
-    { provide: DELIVERY, useValue: null },
+    {
+      provide: DELIVERY,
+      inject: [ConfigService],
+      useFactory: (config: ConfigService): IdentityDelivery | null => {
+        const delivery = readIdentityDeliveryConfig(config);
+        return delivery ? new SmtpIdentityDelivery(delivery) : null;
+      },
+    },
     { provide: PASSWORD_STORE, useClass: DrizzlePasswordRepository },
     {
       provide: Passwords,

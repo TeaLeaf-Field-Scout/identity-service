@@ -19,7 +19,7 @@ export class LoginUseCase {
     private readonly passwords: PasswordHasher,
     private readonly tokens: TokenService,
     private readonly dummyHash: string,
-    private readonly mfa?: AdministratorMfa,
+    private readonly mfa?: Pick<AdministratorMfa, 'begin' | 'recover'>,
     private readonly protection?: LoginProtection,
   ) {}
 

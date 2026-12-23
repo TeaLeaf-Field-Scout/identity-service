@@ -1,6 +1,6 @@
 require('../scripts/check-migrations.cjs');
 const { spawnSync } = require('node:child_process');
-const { randomBytes } = require('node:crypto');
+const { createHash, randomBytes } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const { Client } = require('pg');
 const { drizzle } = require('drizzle-orm/node-postgres');
@@ -11,6 +11,7 @@ const name = 'tealeaf-mfa-test-' + randomBytes(5).toString('hex');
 const adminPassword = password();
 const migrationPassword = password();
 const runtimePassword = password();
+const operatorPassword = password();
 const docker = (args, env = process.env) =>
   spawnSync('docker', args, { encoding: 'utf8', env });
 
@@ -29,6 +30,16 @@ async function connect(connectionString) {
     }
   }
   throw new Error('Isolated PostgreSQL did not become ready');
+}
+
+async function expectRejected(operation, message) {
+  let rejected = false;
+  try {
+    await operation;
+  } catch {
+    rejected = true;
+  }
+  if (!rejected) throw new Error(message);
 }
 
 async function run() {
@@ -82,6 +93,19 @@ async function run() {
         CREATE SCHEMA drizzle AUTHORIZATION identity_migrator;
         REVOKE ALL ON SCHEMA drizzle FROM PUBLIC, identity_runtime;
       `);
+      const bootstrapRoles = readFileSync(
+        'scripts/provision-identity-bootstrap-role.sql',
+        'utf8',
+      )
+        .replace(/^\\set[^\r\n]*/m, '')
+        .replaceAll('identity_db', 'identity_mfa_test');
+      await admin.query(bootstrapRoles);
+      await admin.query(`
+        CREATE ROLE identity_test_operator LOGIN INHERIT
+          NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS
+          PASSWORD '${operatorPassword}';
+        GRANT identity_bootstrap TO identity_test_operator;
+      `);
       const migrator = await connect(
         url('identity_migrator', migrationPassword),
       );
@@ -97,7 +121,7 @@ async function run() {
           options,
         );
         const fixture = await migrator.query(
-          "INSERT INTO users(company_user_id,full_name,role,password_hash,is_active) VALUES ('USR-001','Synthetic baseline','ADMINISTRATOR','synthetic-placeholder',false) RETURNING id",
+          "INSERT INTO users(company_user_id,full_name,role,password_hash,is_active) VALUES ('USR-001','Synthetic baseline','SUPERVISOR','synthetic-placeholder',false) RETURNING id",
         );
         const before = fixture.rows[0].id;
         await migrator.query(
@@ -121,6 +145,13 @@ async function run() {
             'utf8',
           ).trimStart(),
         );
+        const operatorFunctions = readFileSync(
+          'scripts/provision-identity-operator-functions.sql',
+          'utf8',
+        )
+          .replace(/^\\set[^\r\n]*/m, '')
+          .replaceAll('identity_db', 'identity_mfa_test');
+        await migrator.query(operatorFunctions);
         const preserved = await migrator.query(
           "SELECT 1 FROM users u JOIN user_mfa_totp f ON f.user_id=u.id WHERE u.id=$1 AND u.company_user_id='USR-001' AND NOT u.is_active AND u.inactive_reason IS NULL AND u.password_hash='synthetic-placeholder' AND f.version=3 AND f.encrypted_secret='synthetic-ciphertext'",
           [before],
@@ -130,13 +161,173 @@ async function run() {
         const journal = await migrator.query(
           'SELECT count(*)::int AS count FROM drizzle.__drizzle_migrations',
         );
-        if (journal.rows[0].count !== 7)
+        if (journal.rows[0].count !== 8)
           throw new Error('Unexpected migration journal count');
         console.log(
-          'Isolated PostgreSQL: applied seven Drizzle migrations and the MFA permission script',
+          'Isolated PostgreSQL: applied eight migrations, MFA permissions, and restricted operator functions',
         );
       } finally {
         await migrator.end();
+      }
+      const operatorClient = await connect(
+        url('identity_test_operator', operatorPassword),
+      );
+      try {
+        const sequence = await operatorClient.query(
+          'SELECT identity_operator.reserve_first_admin_number()::text AS n',
+        );
+        const companyUserId =
+          'USR-' + sequence.rows[0].n.toString().padStart(3, '0');
+        const activationDigest = createHash('sha256')
+          .update(randomBytes(32).toString('base64url'))
+          .digest('hex');
+        const created = await operatorClient.query(
+          `SELECT * FROM identity_operator.create_first_admin(
+            $1, $2, $3, $4, $5, clock_timestamp() + interval '1 hour'
+          )`,
+          [
+            companyUserId,
+            'Synthetic First Administrator',
+            'admin@example.invalid',
+            '$argon2id$v=19$m=65536,t=3,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+            activationDigest,
+          ],
+        );
+        const userId = created.rows[0].user_id;
+        const firstInvitation = await admin.query(
+          `SELECT p.version = u.authorization_version AS valid
+           FROM public.users u JOIN public.password_proofs p ON p.user_id = u.id
+           WHERE u.id = $1 AND p.purpose = 'activation' AND p.consumed_at IS NULL`,
+          [userId],
+        );
+        if (firstInvitation.rowCount !== 1 || !firstInvitation.rows[0].valid)
+          throw new Error('Initial activation must match the post-permission account version');
+
+        await expectRejected(
+          operatorClient.query(
+            'SELECT identity_operator.reserve_first_admin_number()',
+          ),
+          'Repeated first-Administrator bootstrap was not rejected',
+        );
+        const replacementActivationDigest = createHash('sha256')
+          .update(randomBytes(32).toString('base64url'))
+          .digest('hex');
+        const invitation = await operatorClient.query(
+          `SELECT * FROM identity_operator.issue_admin_activation(
+            $1, $2, $3, clock_timestamp() + interval '1 hour'
+          )`,
+          [
+            userId,
+            'admin@example.invalid',
+            replacementActivationDigest,
+          ],
+        );
+        if (
+          invitation.rows[0].company_user_id !== companyUserId ||
+          invitation.rows[0].email !== 'admin@example.invalid'
+        ) {
+          throw new Error('Pending Administrator activation was not reissued');
+        }
+        await expectRejected(
+          operatorClient.query(
+            `SELECT * FROM identity_operator.issue_admin_activation(
+              $1, $2, $3, clock_timestamp() + interval '1 hour'
+            )`,
+            [
+              userId,
+              'wrong@example.invalid',
+              createHash('sha256').update('wrong-email').digest('hex'),
+            ],
+          ),
+          'Wrong-account Administrator activation was not rejected',
+        );
+        const activation = await admin.query(
+          'SELECT consumed_at FROM public.password_proofs WHERE digest=$1',
+          [replacementActivationDigest],
+        );
+        if (activation.rowCount !== 1 || activation.rows[0].consumed_at)
+          throw new Error('Activation proof was not stored as unconsumed digest');
+        const revokedActivation = await operatorClient.query(
+          'SELECT identity_operator.revoke_admin_activation($1,$2,$3) AS revoked',
+          [
+            userId,
+            'admin@example.invalid',
+            replacementActivationDigest,
+          ],
+        );
+        if (!revokedActivation.rows[0].revoked)
+          throw new Error('Administrator activation proof revocation failed');
+        await admin.query(
+          "UPDATE public.users SET is_active=true,inactive_reason=NULL WHERE id=$1",
+          [userId],
+        );
+        const grantDigest = createHash('sha256')
+          .update(randomBytes(32).toString('base64url'))
+          .digest('hex');
+        const grant = await operatorClient.query(
+          `SELECT * FROM identity_operator.issue_admin_mfa_grant(
+            $1, $2, 'initial', $3
+          )`,
+          [userId, 'admin@example.invalid', grantDigest],
+        );
+        await expectRejected(
+          operatorClient.query(
+            `SELECT * FROM identity_operator.issue_admin_mfa_grant(
+              $1, $2, 'initial', $3
+            )`,
+            [userId, 'other@example.invalid', createHash('sha256').update('wrong').digest('hex')],
+          ),
+          'Wrong-account enrollment grant issuance was not rejected',
+        );
+        const expirySeconds =
+          (new Date(grant.rows[0].expires_at).getTime() - Date.now()) / 1000;
+        if (expirySeconds < 290 || expirySeconds > 300)
+          throw new Error('Administrator enrollment grant lifetime changed');
+        const canReadUsers = await operatorClient
+          .query('SELECT id FROM public.users LIMIT 1')
+          .then(() => true)
+          .catch(() => false);
+        if (canReadUsers)
+          throw new Error('Operator role can read user records directly');
+        const canRuntimeIssue = await admin.query(
+          "SELECT has_function_privilege('identity_runtime', 'identity_operator.issue_admin_mfa_grant(uuid,character varying,text,text)', 'EXECUTE') AS allowed",
+        );
+        if (canRuntimeIssue.rows[0].allowed)
+          throw new Error('Runtime role can issue Administrator grants');
+        const runtimeClient = await connect(
+          url('identity_runtime', runtimePassword),
+        );
+        try {
+          await expectRejected(
+            runtimeClient.query(
+              'SELECT * FROM identity_operator.issue_admin_mfa_grant($1,$2,$3,$4)',
+              [
+                userId,
+                'admin@example.invalid',
+                'initial',
+                createHash('sha256').update('unauthorized').digest('hex'),
+              ],
+            ),
+            'Runtime role executed the operator-only grant function',
+          );
+        } finally {
+          await runtimeClient.end();
+        }
+        const audit = await admin.query(
+          "SELECT action FROM public.identity_operator_audit WHERE target_user_id=$1 ORDER BY created_at,id",
+          [userId],
+        );
+        if (
+          audit.rows.map((row) => row.action).join(',') !==
+          'administrator_bootstrapped,administrator_activation_reissued,administrator_activation_revoked,mfa_enrollment_grant_issued'
+        ) {
+          throw new Error('Operator audit trail is incomplete');
+        }
+        console.log(
+          'Isolated PostgreSQL: bootstrap and MFA grant operations passed least-privilege checks',
+        );
+      } finally {
+        await operatorClient.end();
       }
       await admin.query(
         'REVOKE CREATE ON DATABASE identity_mfa_test FROM identity_migrator',

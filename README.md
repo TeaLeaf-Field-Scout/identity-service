@@ -1,6 +1,6 @@
 # TeaLeaf Field Scout Identity Service
 
-Local migration candidate from the reviewed Identity v1 working tree. The published starter at 3417b81 remains the base. This branch implements company login, persisted sessions, Administrator MFA, password lifecycle, account controls, Supervisor Review grants and database readiness. Delivery and event publishing are disabled. No live service credentials or database are bundled.
+Local migration candidate from the reviewed Identity v1 working tree. The published starter at 3417b81 remains the base. This branch implements company login, persisted sessions, Administrator MFA, password lifecycle, account controls, Supervisor Review grants and database readiness. Email delivery and event publishing are disabled by default; operator bootstrap and email delivery are available only after explicit provisioning and configuration. No live service credentials or database are bundled.
 
 ## Verify a checkout
 
@@ -33,7 +33,7 @@ Follow [environment setup](docs/ENVIRONMENT.md) and [database provisioning](docs
 | Location | Purpose |
 | --- | --- |
 | src | [Nest architecture and boundaries](docs/ARCHITECTURE.md) |
-| drizzle, scripts | Seven immutable migrations, metadata, provisioning and integrity checks |
+| drizzle, scripts | Eight migrations, metadata, provisioning and integrity checks |
 | tests, integration | Regression tests and isolated transport/signing fixtures |
 | contracts | [API contracts](contracts/README.md) and [frontend integration](docs/FRONTEND.md) |
 | docs | [Security](docs/SECURITY.md), [approval status](docs/APPROVAL-STATUS.md), [migration traceability](docs/MIGRATION.md) and [review description](docs/PR-DRAFT.md) |
