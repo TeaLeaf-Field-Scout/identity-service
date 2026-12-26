@@ -1,5 +1,5 @@
 ﻿import { ContextResult, Decision } from '../dto/identity-responses';
-import { timingSafeEqual } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import {
   Body,
   Controller,
@@ -9,6 +9,7 @@ import {
   Req,
   UseGuards,
   Injectable,
+  Logger,
   ForbiddenException,
   ServiceUnavailableException,
   type ExecutionContext,
@@ -24,7 +25,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { IsIn, IsUUID } from 'class-validator';
 import type { Request } from 'express';
-import { reviewKeys } from '../../domain/permissions';
+import { isReviewKey, reviewKeys } from '../../domain/permissions';
 import { Authorization } from '../../application/use-cases/authorization';
 import {
   JwtAuthGuard,
@@ -45,6 +46,7 @@ class Evaluation {
 @Injectable()
 export class ReviewGuard {
   private readonly key?: string;
+  private readonly audit = new Logger(ReviewGuard.name);
   constructor(private readonly config: ConfigService) {
     const key = config.get<string>('REVIEW_SERVICE_KEY');
     if (!key) return;
@@ -61,6 +63,41 @@ export class ReviewGuard {
   }
   canActivate(ctx: ExecutionContext) {
     const req = ctx.switchToHttp().getRequest<Request>();
+    // Audit the final HTTP outcome, including failures in later guards and pipes.
+    // Never record raw request input, correlation headers, session IDs or keys.
+    const response = req.res;
+    let authenticated = false;
+    const body: unknown = req.body;
+    const requested =
+      body && typeof body === 'object' && 'permission' in body
+        ? body.permission
+        : undefined;
+    const permission = isReviewKey(requested) ? requested : undefined;
+    const eventId = randomUUID();
+    response?.once('finish', () => {
+      const status = response.statusCode;
+      const outcome = !this.key
+        ? 'disabled'
+        : !authenticated
+          ? 'service_rejected'
+          : status === 200
+            ? 'allowed'
+            : status === 401
+              ? 'invalid_session'
+              : status === 400
+                ? 'invalid_request'
+                : status === 403
+                  ? 'denied'
+                  : 'unavailable';
+      this.audit.log({
+        event: 'review_evaluation',
+        eventId,
+        status,
+        outcome,
+        caller: authenticated ? 'Review' : 'unverified',
+        permission: authenticated ? permission : undefined,
+      });
+    });
     if (!this.key)
       throw new ServiceUnavailableException('Review integration disabled');
     const value = req.get('X-Review-Service-Key') ?? '';
@@ -76,6 +113,7 @@ export class ReviewGuard {
       !timingSafeEqual(Buffer.from(value), Buffer.from(this.key))
     )
       throw new ForbiddenException();
+    authenticated = true;
     return true;
   }
 }

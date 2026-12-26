@@ -49,15 +49,13 @@ export class DrizzlePasswordRepository implements PasswordStore {
             isNull(p.consumedAt),
           ),
         );
-      await tx
-        .insert(p)
-        .values({
-          ...proof,
-          userId: user.userId,
-          version: user.version,
-          purpose: 'otp',
-          codeDigest,
-        });
+      await tx.insert(p).values({
+        ...proof,
+        userId: user.userId,
+        version: user.version,
+        purpose: 'otp',
+        codeDigest,
+      });
       return { userId: user.userId, email: user.email };
     });
   }
@@ -94,7 +92,12 @@ export class DrizzlePasswordRepository implements PasswordStore {
   inspect(digest: string) {
     return this.db.transaction(async (tx) => {
       const [row] = await tx
-        .select({ userId: u.id, fullName: u.fullName, role: u.role })
+        .select({
+          userId: u.id,
+          companyUserId: u.companyUserId,
+          fullName: u.fullName,
+          role: u.role,
+        })
         .from(u)
         .innerJoin(p, eq(p.userId, u.id))
         .where(valid(digest, 'activation'))
@@ -106,6 +109,7 @@ export class DrizzlePasswordRepository implements PasswordStore {
         .where(eq(p.digest, digest));
       return {
         userId: row.userId,
+        companyUserId: row.companyUserId,
         fullName: row.fullName,
         requiresMfaEnrollment: row.role === 'ADMINISTRATOR',
       };

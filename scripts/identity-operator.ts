@@ -174,6 +174,7 @@ async function bootstrap() {
         email,
         activation.token,
         activation.record.expiresAt,
+        account.company_user_id,
       );
     } catch {
       try {
@@ -216,6 +217,33 @@ async function loadTarget(
   if (!account || account.role !== 'ADMINISTRATOR')
     throw new Error('Target is not an eligible Administrator');
   return account;
+}
+
+async function grantManagement() {
+  const userId = await prompt('Administrator internal user UUID: ');
+  const company = await prompt('Approved Company User ID: ');
+  const expectedVersion = Number(await prompt('Verified authorization version: '));
+  if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1)
+    throw new Error('Invalid version');
+  const client = await operatorClient();
+  try {
+    const target = await loadTarget(client, userId);
+    if (target.company_user_id !== company || !target.is_active ||
+        !target.factor_secret_present || !target.email)
+      throw new Error('Ineligible target');
+    console.log(`Target: ${company} | ${target.full_name} | ${target.email}`);
+    const confirm = await prompt(
+      'Verify independent management approval and all target details. Type GRANT to assign identity.users.manage and revoke sessions: ',
+    );
+    if (confirm !== 'GRANT') throw new Error('Cancelled');
+    const result = await client.query<{ audit_id: string }>(
+      'SELECT public.grant_administrator_management($1,$2,$3,$4) AS audit_id',
+      [userId, company, target.email, expectedVersion],
+    );
+    console.log('Management granted. Audit ID:', result.rows[0].audit_id);
+  } finally {
+    await client.end();
+  }
 }
 
 async function issueGrant() {
@@ -341,6 +369,7 @@ async function reissueActivation() {
         account.email,
         activation.token,
         activation.record.expiresAt,
+        account.company_user_id,
       );
     } catch {
       try {
@@ -376,12 +405,30 @@ async function main() {
     throw new Error('Operator commands require an interactive terminal');
   loadDotEnv({ path: '.env.operator', quiet: true });
   const command = process.argv[2];
+  if (command === 'recover-failed-activation') {
+    const id = await prompt('Verified Administrator UUID: ');
+    const company = await prompt('Verified Company User ID: ');
+    const email = (await prompt('Verified registered email: ')).toLowerCase();
+    if (!requireDeliveryApproval().acceptsRecipient(email))
+      throw new Error('Recipient not approved');
+    const client = await operatorClient();
+    try {
+      await client.query('SELECT public.recover_failed_activation($1,$2,$3)', [
+        id, company, email,
+      ]);
+      console.log('Recovered to pending activation. No invitation sent.');
+    } finally {
+      await client.end();
+    }
+    return;
+  }
+  if (command === 'grant-management') return grantManagement();
   if (command === 'bootstrap-admin') return bootstrap();
   if (command === 'issue-mfa-grant') return issueGrant();
   if (command === 'revoke-mfa-grants') return revokeGrants();
   if (command === 'reissue-admin-activation') return reissueActivation();
   throw new Error(
-    'Use bootstrap-admin, issue-mfa-grant, revoke-mfa-grants, or reissue-admin-activation',
+    'Use grant-management, bootstrap-admin, issue-mfa-grant, revoke-mfa-grants, or reissue-admin-activation',
   );
 }
 

@@ -22,11 +22,12 @@ export class JwtTokenService implements TokenService {
     role: PublicUser['role'],
     version: number,
     mfaVersion?: number,
+    verifiedSessionId?: string,
   ): Promise<AccessToken> {
     const { secret, issuer, audience, expiresIn } = this.config;
     if ((role === 'ADMINISTRATOR') !== (mfaVersion !== undefined))
       throw new Error('Invalid assurance');
-    const sid = randomUUID();
+    const sid = verifiedSessionId ?? randomUUID();
     const iat = Math.floor(Date.now() / 1000);
     const accessToken = await this.jwt.signAsync(
       {

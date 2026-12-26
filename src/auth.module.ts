@@ -1,4 +1,5 @@
-﻿import {
+﻿import { DirectoryController } from './presentation/controllers/directory.controller';
+import {
   AccountsController,
   ManagementGuard,
 } from './presentation/controllers/accounts.controller';
@@ -101,6 +102,7 @@ import { MfaController } from './presentation/controllers/mfa.controller';
     SessionController,
     PasswordController,
     AccessController,
+    DirectoryController,
     AccountsController,
   ],
   providers: [
@@ -253,6 +255,7 @@ export class AuthModule implements NestModule {
         SessionController,
         PasswordController,
         AccessController,
+        DirectoryController,
         AccountsController,
       );
   }

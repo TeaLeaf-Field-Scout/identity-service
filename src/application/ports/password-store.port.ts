@@ -11,7 +11,12 @@ export interface PasswordStore {
   inspect(
     digest: string,
   ): Promise<
-    | { userId: string; fullName: string; requiresMfaEnrollment: boolean }
+    | {
+        userId: string;
+        companyUserId: string;
+        fullName: string;
+        requiresMfaEnrollment: boolean;
+      }
     | undefined
   >;
   replace(

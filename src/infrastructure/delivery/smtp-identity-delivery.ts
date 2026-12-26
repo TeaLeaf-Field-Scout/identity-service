@@ -1,11 +1,21 @@
 import { Logger } from '@nestjs/common';
 import { isEmail } from 'class-validator';
 import nodemailer from 'nodemailer';
-import type { IdentityDelivery } from '../../application/ports/delivery.port';
+import { domainToASCII } from 'node:url';
+import { createHmac, randomUUID } from 'node:crypto';
+import { renderIdentityEmail, type IdentityEmail } from './identity-email';
+import type {
+  IdentityDelivery,
+  DeliveryReceipt,
+  SecurityNotice,
+} from '../../application/ports/delivery.port';
 import { IdentityDeliveryError } from '../../application/ports/delivery.port';
 import type { SmtpDeliveryConfig } from './delivery-config';
 
 type MailMessage = {
+  raw?: Buffer;
+  envelope?: { from: string; to: string[] };
+  messageId: string;
   from: string;
   to: string;
   subject: string;
@@ -14,16 +24,15 @@ type MailMessage = {
 };
 
 interface MailTransport {
-  sendMail(message: MailMessage): Promise<unknown>;
+  sendMail(
+    message: MailMessage,
+  ): Promise<{ accepted: unknown[]; response: string }>;
 }
 
-function escapeHtml(value: string) {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
+function smtpCode(response: string) {
+  return /^2[0-9]{2}(?:[ -]|$)/.test(response)
+    ? Number(response.slice(0, 3))
+    : undefined;
 }
 
 export class SmtpIdentityDelivery implements IdentityDelivery {
@@ -51,78 +60,147 @@ export class SmtpIdentityDelivery implements IdentityDelivery {
       });
   }
 
-  private async send(
-    recipient: string,
-    subject: string,
-    text: string,
-    html: string,
-  ) {
-    const to = recipient.trim().toLowerCase();
-    if (
-      !isEmail(to) ||
-      (this.config.allowedRecipients &&
-        !this.config.allowedRecipients.has(to))
-    )
-      throw new IdentityDeliveryError();
-    try {
-      await this.transport.sendMail({
-        from: this.config.from,
-        to,
-        subject,
-        text,
-        html,
-      });
-    } catch {
-      this.logger.error('Outbound identity email delivery failed');
-      throw new IdentityDeliveryError();
-    }
+  // Authenticate the exact MIME bytes and SMTP envelope independently of SMTP AUTH.
+  private async signedMessage(mail: MailMessage, key: string) {
+    const { message } = await nodemailer
+      .createTransport({
+        streamTransport: true,
+        buffer: true,
+        newline: 'windows',
+      })
+      .sendMail(mail);
+    if (!Buffer.isBuffer(message)) throw new IdentityDeliveryError();
+    const raw = message;
+    const timestamp = Date.now().toString();
+    const mac = createHmac('sha256', Buffer.from(key, 'base64url'))
+      .update(JSON.stringify(['identity-v1', timestamp, mail.from, mail.to]))
+      .update(raw)
+      .digest('base64url');
+    return {
+      ...mail,
+      envelope: { from: mail.from, to: [mail.to] },
+      raw: Buffer.concat([
+        Buffer.from('X-Identity-Proof: ' + timestamp + '.' + mac + '\r\n'),
+        raw,
+      ]),
+    };
   }
 
-  async sendActivation(
+  acceptsRecipient(recipient: string): boolean {
+    const to = recipient.trim().toLowerCase();
+    return (
+      isEmail(to) &&
+      (!this.config.allowedRecipients || this.config.allowedRecipients.has(to))
+    );
+  }
+
+  private async send(
+    recipient: string,
+    message: IdentityEmail,
+  ): Promise<DeliveryReceipt> {
+    const normalized = recipient.trim().toLowerCase();
+    const split = normalized.lastIndexOf('@') + 1;
+    const to = this.config.relayKey
+      ? normalized.slice(0, split) + domainToASCII(normalized.slice(split))
+      : normalized;
+    const attemptId = randomUUID();
+    const context = { attemptId, kind: message.kind, transport: 'smtp' };
+    if (!this.acceptsRecipient(normalized) || !this.acceptsRecipient(to)) {
+      this.logger.warn({ ...context, status: 'policy' });
+      throw new IdentityDeliveryError('policy');
+    }
+    let receipt: DeliveryReceipt;
+    try {
+      const mail = {
+        from: this.config.from,
+        to,
+        messageId:
+          '<' + attemptId + '@' + this.config.from.split('@').pop() + '>',
+        ...renderIdentityEmail(message, this.config.webOrigin),
+      };
+      const result = await this.transport.sendMail(
+        this.config.relayKey
+          ? await this.signedMessage(mail, this.config.relayKey)
+          : mail,
+      );
+      const code = smtpCode(result.response);
+      if (
+        !Array.isArray(result.accepted) ||
+        result.accepted.length !== 1 ||
+        result.accepted[0] !== to ||
+        !code ||
+        code >= 300
+      )
+        throw new IdentityDeliveryError();
+      receipt = { attemptId, status: 'relay_accepted', responseCode: code };
+    } catch (error) {
+      const code =
+        error &&
+        typeof error === 'object' &&
+        'responseCode' in error &&
+        typeof error.responseCode === 'number' &&
+        Number.isInteger(error.responseCode) &&
+        error.responseCode >= 400 &&
+        error.responseCode <= 599
+          ? error.responseCode
+          : undefined;
+      // A forwarding relay may map a lost upstream acknowledgement to a local rejection.
+      const beforeData =
+        error &&
+        typeof error === 'object' &&
+        'command' in error &&
+        (error.command === 'RCPT TO' || error.command === 'MAIL FROM');
+      const reason =
+        code && beforeData
+          ? code < 500
+            ? 'temporary'
+            : 'permanent'
+          : 'uncertain';
+      this.logger.error({ ...context, status: reason, responseCode: code });
+      throw new IdentityDeliveryError(reason);
+    }
+    this.logger.log({ ...context, ...receipt });
+    return receipt;
+  }
+
+  sendActivation(
     _userId: string,
     recipient: string,
     invitation: string,
     expiresAt: Date,
+    companyUserId?: string,
   ) {
-    const link = new URL('/activate', this.config.webOrigin);
-    link.searchParams.set('token', invitation);
-    const expiry = expiresAt.toISOString();
-    const escapedLink = escapeHtml(link.toString());
-    await this.send(
-      recipient,
-      'Activate your TeaLeaf Field Scout account',
-      `Use this one-time link to activate your account: ${link}\n\nIt expires at ${expiry}. If you did not expect this invitation, contact your company Administrator.`,
-      `<p>Use this one-time link to activate your account:</p><p><a href="${escapedLink}">Activate account</a></p><p>It expires at ${escapeHtml(expiry)}. If you did not expect this invitation, contact your company Administrator.</p>`,
-    );
+    return this.send(recipient, {
+      kind: 'activation',
+      invitation,
+      expiresAt,
+      companyUserId,
+    });
   }
 
-  async sendRecoveryCode(
+  sendRecoveryCode(
     _userId: string,
     recipient: string,
     code: string,
     expiresAt: Date,
   ) {
-    const expiry = expiresAt.toISOString();
-    await this.send(
-      recipient,
-      'Your TeaLeaf Field Scout password recovery code',
-      `Your one-time password recovery code is: ${code}\n\nIt expires at ${expiry}. If you did not request this, ignore this message.`,
-      `<p>Your one-time password recovery code is:</p><p><strong>${escapeHtml(code)}</strong></p><p>It expires at ${escapeHtml(expiry)}. If you did not request this, ignore this message.</p>`,
-    );
+    return this.send(recipient, { kind: 'recovery', code, expiresAt });
   }
 
-  async sendMfaEnrollmentGrant(
+  sendMfaEnrollmentGrant(
     _userId: string,
     recipient: string,
     grant: string,
     expiresAt: Date,
   ) {
-    const expiry = expiresAt.toISOString();
-    await this.send(
-      recipient,
-      'Administrator MFA enrollment authorization',
-      `A verified operator authorized this one-time Administrator enrollment grant: ${grant}\n\nIt expires at ${expiry} and can be used once. Enter it only in the official TeaLeaf Field Scout login form. If you did not arrange this enrollment, contact your company security administrator immediately.`,
-      `<p>A verified operator authorized this one-time Administrator enrollment grant:</p><p><strong>${escapeHtml(grant)}</strong></p><p>It expires at ${escapeHtml(expiry)} and can be used once. Enter it only in the official TeaLeaf Field Scout login form. If you did not arrange this enrollment, contact your company security administrator immediately.</p>`,
-    );
+    return this.send(recipient, { kind: 'enrollment', code: grant, expiresAt });
+  }
+
+  sendSecurityNotice(
+    _userId: string,
+    recipient: string,
+    notice: SecurityNotice,
+  ) {
+    return this.send(recipient, { kind: 'security', notice });
   }
 }

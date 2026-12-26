@@ -47,7 +47,10 @@ export interface MfaTransaction {
     count: number,
     now: Date,
   ): Promise<void>;
-  audit(event: 'verified' | 'enrolled' | 'locked' | 'recovery'): Promise<void>;
+  audit(
+    event: 'verified' | 'enrolled' | 'locked' | 'recovery',
+    sessionId?: string,
+  ): Promise<void>;
 }
 
 export interface MfaStore {

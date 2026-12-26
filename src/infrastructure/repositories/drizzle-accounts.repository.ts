@@ -1,5 +1,15 @@
 ﻿import { Inject, Injectable } from '@nestjs/common';
-import { and, eq, gt, isNull, sql, inArray, or } from 'drizzle-orm';
+import { DatabaseError } from 'pg';
+import {
+  DrizzleQueryError,
+  and,
+  eq,
+  gt,
+  isNull,
+  sql,
+  inArray,
+  or,
+} from 'drizzle-orm';
 import { DATABASE, type Database } from '../database/database.provider';
 import {
   users as u,
@@ -11,7 +21,12 @@ import {
   assignments as a,
   divisions as d,
 } from '../database/schema';
-import { eligibleV1, manageUsers, reviewKeys } from '../../domain/permissions';
+import {
+  creationPermissions,
+  eligibleV1,
+  manageUsers,
+  reviewKeys,
+} from '../../domain/permissions';
 import {
   businessId,
   transitionAllowed,
@@ -185,19 +200,46 @@ export class DrizzleAccountsRepository implements AccountsStore {
           sql`select nextval('public.company_user_numbers')::text as n`,
         );
         const companyUserId = businessId('USR', result.rows[0].n);
-        const [user] = await tx
-          .insert(u)
-          .values({
-            fullName: account.fullName,
-            email: account.email,
-            role: account.role,
-            passwordHash,
-            companyUserId,
-            isActive: false,
-            inactiveReason: 'pending',
-          })
-          .onConflictDoNothing({ target: u.companyUserId })
-          .returning({ id: u.id, version: u.authorizationVersion });
+        const provision =
+          creationPermissions[account.role].includes(manageUsers);
+        const insert = provision
+          ? tx
+              .execute<{ id: string; version: number }>(
+                sql`select id,version from public.create_managing_administrator(
+                ${actor.userId},${actor.sessionId},${companyUserId},${account.fullName},
+                ${account.email},${passwordHash})`,
+              )
+              .then((result) => result.rows)
+          : tx
+              .insert(u)
+              .values({
+                fullName: account.fullName,
+                email: account.email,
+                role: account.role,
+                passwordHash,
+                companyUserId,
+                isActive: false,
+                inactiveReason: 'pending',
+              })
+              .onConflictDoNothing({ target: u.companyUserId })
+              .returning({ id: u.id, version: u.authorizationVersion });
+        const [user] = await insert.catch((error: unknown) => {
+          const cause =
+            error instanceof DrizzleQueryError ? error.cause : error;
+          if (
+            provision &&
+            cause instanceof DatabaseError &&
+            cause.code === '42501'
+          )
+            throw new Denied();
+          if (
+            cause instanceof DatabaseError &&
+            cause.code === '23505' &&
+            cause.constraint === 'users_normalized_email_unique'
+          )
+            throw new Conflict();
+          throw error;
+        });
         if (!user) continue;
         await tx.insert(passwordProofs).values({
           ...proof,
@@ -226,15 +268,12 @@ export class DrizzleAccountsRepository implements AccountsStore {
         .update(passwordProofs)
         .set({ consumedAt: sql`clock_timestamp()` })
         .where(
-          and(
-            eq(passwordProofs.userId, id),
-            isNull(passwordProofs.consumedAt),
-          ),
+          and(eq(passwordProofs.userId, id), isNull(passwordProofs.consumedAt)),
         );
       await tx.insert(events).values({
         userId: id,
         actorId: actor.userId,
-        event: 'deactivated',
+        event: 'activation_delivery_failed',
       });
       await tx
         .update(u)

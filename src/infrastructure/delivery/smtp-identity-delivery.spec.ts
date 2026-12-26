@@ -14,7 +14,12 @@ const configuration: SmtpDeliveryConfig = {
 
 describe('SMTP identity delivery', () => {
   it('sends an activation invitation to an allowlisted address', async () => {
-    const sendMail = jest.fn().mockResolvedValue(undefined);
+    const sendMail = jest
+      .fn()
+      .mockResolvedValue({
+        accepted: ['tester@example.invalid'],
+        response: '250 Accepted',
+      });
     const delivery = new SmtpIdentityDelivery(configuration, { sendMail });
     const expiresAt = new Date('2030-01-01T00:00:00.000Z');
 

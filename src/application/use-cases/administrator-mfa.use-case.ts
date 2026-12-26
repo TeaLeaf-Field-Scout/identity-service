@@ -1,4 +1,5 @@
-﻿import type { AccessToken, TokenService } from '../ports/token-service.port';
+﻿import { randomUUID } from 'node:crypto';
+import type { AccessToken, TokenService } from '../ports/token-service.port';
 import type {
   AttemptPurpose,
   MfaCrypto,
@@ -233,8 +234,11 @@ export class AdministratorMfa {
             version,
           );
         await tx.saveAttempt(digest, { closedAt: now, secret: null });
-        await tx.audit(enrolling ? 'enrolled' : 'verified');
+        // Bind the successful MFA audit row to precisely the session it authorizes.
+        const sessionId = randomUUID();
+        await tx.audit(enrolling ? 'enrolled' : 'verified', sessionId);
         return {
+          sessionId,
           user: tx.user,
           authorizationVersion: tx.authorizationVersion,
           version,
@@ -248,6 +252,7 @@ export class AdministratorMfa {
       result.user.role,
       result.authorizationVersion,
       result.version,
+      result.sessionId,
     );
     return {
       session: { ...token, user: result.user },

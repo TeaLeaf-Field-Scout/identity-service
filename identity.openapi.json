@@ -889,6 +889,255 @@
         ]
       }
     },
+    "/api/v1/auth/profile": {
+      "get": {
+        "operationId": "DirectoryController_profile",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SelfProfile"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "Directory"
+        ]
+      }
+    },
+    "/api/v1/accounts": {
+      "get": {
+        "operationId": "DirectoryController_list",
+        "parameters": [
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 1000000,
+              "type": "number"
+            }
+          },
+          {
+            "name": "pageSize",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "type": "number"
+            }
+          },
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 150,
+              "type": "string"
+            }
+          },
+          {
+            "name": "role",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ADMINISTRATOR",
+                "SUPERVISOR",
+                "DISEASE_EXPERT",
+                "REPORTING_USER",
+                "FIELD_WORKER"
+              ]
+            }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "active",
+                "inactive",
+                "pending",
+                "suspended",
+                "deactivated"
+              ]
+            }
+          },
+          {
+            "name": "sort",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "fullName",
+                "companyUserId",
+                "role",
+                "status",
+                "createdAt"
+              ]
+            }
+          },
+          {
+            "name": "direction",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryPage"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "Directory"
+        ]
+      },
+      "post": {
+        "operationId": "AccountsController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAccount"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Pending account; activation email accepted for delivery",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreationResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or unsupported fields"
+          },
+          "401": {
+            "description": "Invalid session"
+          },
+          "403": {
+            "description": "MFA and identity.users.manage required"
+          },
+          "409": {
+            "description": "Account email already registered"
+          },
+          "503": {
+            "description": "Dependency unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "Account management"
+        ]
+      }
+    },
+    "/api/v1/accounts/statistics": {
+      "get": {
+        "operationId": "DirectoryController_statistics",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountStatistics"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "Directory"
+        ]
+      }
+    },
+    "/api/v1/accounts/{id}": {
+      "get": {
+        "operationId": "DirectoryController_detail",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryEntry"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "Directory"
+        ]
+      }
+    },
     "/api/v1/accounts/{id}/review-grants": {
       "get": {
         "operationId": "AccountsController_review",
@@ -964,54 +1213,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ManagedGrants"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Invalid session"
-          },
-          "403": {
-            "description": "MFA and identity.users.manage required"
-          },
-          "409": {
-            "description": "State or version conflict"
-          },
-          "503": {
-            "description": "Dependency unavailable"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "tags": [
-          "Account management"
-        ]
-      }
-    },
-    "/api/v1/accounts": {
-      "post": {
-        "operationId": "AccountsController_create",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateAccount"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CreationResult"
                 }
               }
             }
@@ -1436,6 +1637,9 @@
             "type": "string",
             "format": "uuid"
           },
+          "companyUserId": {
+            "type": "string"
+          },
           "fullName": {
             "type": "string"
           },
@@ -1445,6 +1649,7 @@
         },
         "required": [
           "userId",
+          "companyUserId",
           "fullName",
           "requiresMfaEnrollment"
         ]
@@ -1761,6 +1966,203 @@
           "divisionId"
         ]
       },
+      "Pair": {
+        "type": "object",
+        "properties": {
+          "estateCode": {
+            "type": "string"
+          },
+          "divisionCode": {
+            "type": "string"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "estateCode",
+          "divisionCode",
+          "permissions"
+        ]
+      },
+      "SelfProfile": {
+        "type": "object",
+        "properties": {
+          "companyUserId": {
+            "type": "string"
+          },
+          "fullName": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string",
+            "nullable": true
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "ADMINISTRATOR",
+              "SUPERVISOR",
+              "DISEASE_EXPERT",
+              "REPORTING_USER",
+              "FIELD_WORKER"
+            ]
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Pair"
+            }
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "companyUserId",
+          "fullName",
+          "email",
+          "role",
+          "scopes",
+          "permissions"
+        ]
+      },
+      "DirectoryEntry": {
+        "type": "object",
+        "properties": {
+          "companyUserId": {
+            "type": "string"
+          },
+          "fullName": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string",
+            "nullable": true
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "ADMINISTRATOR",
+              "SUPERVISOR",
+              "DISEASE_EXPERT",
+              "REPORTING_USER",
+              "FIELD_WORKER"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "inactive",
+              "pending",
+              "suspended",
+              "deactivated"
+            ]
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "companyUserId",
+          "fullName",
+          "email",
+          "role",
+          "id",
+          "status",
+          "createdAt"
+        ]
+      },
+      "DirectoryPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DirectoryEntry"
+            }
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ]
+      },
+      "RoleCount": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "ADMINISTRATOR",
+              "SUPERVISOR",
+              "DISEASE_EXPERT",
+              "REPORTING_USER",
+              "FIELD_WORKER"
+            ]
+          },
+          "count": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "role",
+          "count"
+        ]
+      },
+      "AccountStatistics": {
+        "type": "object",
+        "properties": {
+          "totalUsers": {
+            "type": "number"
+          },
+          "activeUsers": {
+            "type": "number"
+          },
+          "pendingUsers": {
+            "type": "number"
+          },
+          "estateCount": {
+            "type": "number"
+          },
+          "divisionCount": {
+            "type": "number"
+          },
+          "activeSessions": {
+            "type": "number"
+          },
+          "usersByRole": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoleCount"
+            }
+          }
+        },
+        "required": [
+          "totalUsers",
+          "activeUsers",
+          "pendingUsers",
+          "estateCount",
+          "divisionCount",
+          "activeSessions",
+          "usersByRole"
+        ]
+      },
       "EffectiveGrant": {
         "type": "object",
         "properties": {
@@ -1860,10 +2262,15 @@
         "type": "object",
         "properties": {
           "fullName": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 150,
+            "description": "Trimmed before validation"
           },
           "email": {
-            "type": "string"
+            "type": "string",
+            "format": "email",
+            "maxLength": 255,
+            "description": "Trimmed and lowercased before validation"
           },
           "role": {
             "type": "string",
@@ -1876,6 +2283,7 @@
             ]
           }
         },
+        "additionalProperties": false,
         "required": [
           "fullName",
           "email",

@@ -8,6 +8,9 @@ import {
 } from '../ports/delivery.port';
 import type { NewAccount, Target } from '../../domain/accounts';
 import { proof } from './passwords';
+export class ActivationRecipientDenied extends Error {}
+export class ActivationDeliveryFailed extends IdentityDeliveryError {}
+
 export class Accounts {
   constructor(
     private readonly store: AccountsStore,
@@ -24,6 +27,8 @@ export class Accounts {
   }
   async create(actor: Principal, input: NewAccount) {
     if (!this.delivery) throw new Error('Delivery disabled');
+    if (this.delivery.acceptsRecipient?.(input.email) === false)
+      throw new ActivationRecipientDenied();
     const invitation = proof(this.activationMinutes);
     const account = await this.store.create(
       actor,
@@ -37,11 +42,12 @@ export class Accounts {
         input.email,
         invitation.token,
         invitation.record.expiresAt,
+        account.companyUserId,
       );
     } catch (error) {
       if (!(error instanceof IdentityDeliveryError)) throw error;
       await this.store.cancelPending(actor, account.id);
-      throw error;
+      throw new ActivationDeliveryFailed();
     }
     return { ...account, status: 'pending' };
   }
