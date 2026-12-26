@@ -1,7 +1,8 @@
-﻿import { drizzle } from 'drizzle-orm/node-postgres';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import { ConfigService } from '@nestjs/config';
 import * as schema from '../src/infrastructure/database/schema';
 import { DrizzleLoginProtection } from '../src/infrastructure/repositories/drizzle-login-protection';
+import { IdentityDeliveryError } from '../src/application/ports/delivery.port';
 import { DELIVERY } from '../src/application/ports/password-store.port';
 import { randomUUID, createHash, randomBytes } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
@@ -34,7 +35,8 @@ function isolatedUrl(value: string | undefined, role: string) {
     !url.port ||
     ['15432', '25432'].includes(url.port) ||
     url.protocol !== 'postgresql:' ||
-    !!url.search || !!url.hash
+    !!url.search ||
+    !!url.hash
   )
     throw new Error('Unexpected isolated test database');
   return value;
@@ -53,13 +55,38 @@ testSuite('Administrator MFA with isolated PostgreSQL', () => {
   let setupKey = '';
   let recoveryCode = '';
 
+  const approvedRecipients = new Set(
+    [
+      'provisioning',
+      'validation',
+      'supervisor',
+      'disease_expert',
+      'reporting_user',
+      'field_worker',
+      'expired-invitation',
+      'rollback',
+      'temporary',
+      'permanent',
+      'uncertain',
+      'synthetic-one',
+      'synthetic-two',
+      'synthetic.admin',
+    ].map((name) => name + '@example.invalid'),
+  );
+
   async function startApp() {
     const module = await Test.createTestingModule({
       imports: [AppModule],
     })
       .overrideProvider(DELIVERY)
       .useValue({
-        sendActivation: async (user: string, _email: string, token: string) => {
+        acceptsRecipient: (email: string) => approvedRecipients.has(email),
+        sendActivation: async (user: string, email: string, token: string) => {
+          if (!approvedRecipients.has(email))
+            throw new IdentityDeliveryError('policy');
+          for (const reason of ['temporary', 'permanent', 'uncertain'] as const)
+            if (email === reason + '@example.invalid')
+              throw new IdentityDeliveryError(reason);
           invitations.set(user, token);
         },
         sendRecoveryCode: async (
@@ -73,7 +100,8 @@ testSuite('Administrator MFA with isolated PostgreSQL', () => {
       })
       .compile();
     app = module.createNestApplication();
-    await app.init();
+    // Exercise a real HTTP listener confined to the disposable database suite.
+    await app.listen(0, '127.0.0.1');
   }
 
   beforeAll(async () => {
@@ -137,10 +165,7 @@ testSuite('Administrator MFA with isolated PostgreSQL', () => {
     const wrongPurposeGrant = randomBytes(32).toString('base64url');
     await db.query(
       "INSERT INTO mfa_enrollment_grants (digest,user_id,purpose,expires_at) VALUES ($1,$2,'reset',now()+interval '1 minute')",
-      [
-        createHash('sha256').update(wrongPurposeGrant).digest('hex'),
-        id,
-      ],
+      [createHash('sha256').update(wrongPurposeGrant).digest('hex'), id],
     );
     await http()
       .post(base + '/login')
@@ -242,18 +267,514 @@ testSuite('Administrator MFA with isolated PostgreSQL', () => {
     ).toEqual([200, 401]);
   });
 
+  it('limits directory and statistics to authenticated managers and validates query fields', async () => {
+    const get = (path: string) =>
+      http()
+        .get('/api/v1/accounts' + path)
+        .set('Authorization', 'Bearer ' + accessToken);
+    await http().get('/api/v1/accounts').expect(401);
+    await http()
+      .get(base + '/profile')
+      .expect(401);
+    for (const query of [
+      'page=0',
+      'pageSize=101',
+      'sort=passwordHash',
+      'role=INVALID',
+      'unknown=1',
+    ])
+      await get('?' + query).expect(400);
+    const stats = await get('/statistics').expect(200);
+    expect(stats.body).toMatchObject({
+      totalUsers: Number(
+        (await db.query('SELECT count(*) FROM users')).rows[0].count,
+      ),
+    });
+    const page = await get(
+      '?pageSize=1&sort=companyUserId&direction=desc&role=ADMINISTRATOR&status=active',
+    ).expect(200);
+    const { items } = page.body as {
+      items: { id: string; companyUserId: string }[];
+    };
+    expect(items).toHaveLength(1);
+    expect(Object.keys(items[0]).sort()).toEqual([
+      'companyUserId',
+      'createdAt',
+      'email',
+      'fullName',
+      'id',
+      'role',
+      'status',
+    ]);
+    expect((await get('/' + items[0].id).expect(200)).body).toEqual(items[0]);
+    expect(
+      (await get('?search=' + items[0].companyUserId).expect(200)).body,
+    ).toMatchObject({ items: [items[0]] });
+    await get('/' + randomUUID()).expect(404);
+  });
+
+  it('rejects blocked recipients without allocating a company number', async () => {
+    const sequence = 'SELECT last_value, is_called FROM company_user_numbers';
+    const before = await db.query(sequence);
+    const email = 'blocked@example.invalid';
+    await http()
+      .post('/api/v1/accounts')
+      .set('Authorization', 'Bearer ' + accessToken)
+      .send({ fullName: 'Blocked Recipient', email, role: 'ADMINISTRATOR' })
+      .expect(400);
+    expect((await db.query(sequence)).rows).toEqual(before.rows);
+    expect(
+      (await db.query('SELECT id FROM users WHERE email=$1', [email])).rowCount,
+    ).toBe(0);
+  });
+
+  it('normalizes input, rejects a concurrent duplicate, and writes one creation audit event', async () => {
+    const create = (email: string) =>
+      http()
+        .post('/api/v1/accounts')
+        .set('Authorization', 'Bearer ' + accessToken)
+        .send({
+          fullName: '  Synthetic Disease Expert  ',
+          email,
+          role: 'DISEASE_EXPERT',
+        });
+    const replies = await Promise.all([
+      create(' Provisioning@example.invalid '),
+      create('provisioning@EXAMPLE.INVALID'),
+    ]);
+    expect(replies.map((r) => r.status).sort((a, b) => a - b)).toEqual([
+      201, 409,
+    ]);
+    const success = replies.find((r) => r.status === 201);
+    expect(success?.body).toEqual({
+      id: expect.any(String),
+      companyUserId: expect.stringMatching(/^USR-\d{3,}$/),
+      status: 'pending',
+    });
+    const check = await db.query(
+      'SELECT u.full_name, u.email, u.is_active, u.inactive_reason, e.event, e.actor_id, e.created_at FROM users u JOIN management_events e ON e.user_id=u.id WHERE u.email=$1',
+      ['provisioning@example.invalid'],
+    );
+    expect(check.rows).toEqual([
+      {
+        full_name: 'Synthetic Disease Expert',
+        email: 'provisioning@example.invalid',
+        is_active: false,
+        inactive_reason: 'pending',
+        event: 'create',
+        actor_id: id,
+        created_at: expect.any(Date),
+      },
+    ]);
+    await expect(
+      db.query(
+        "INSERT INTO users (company_user_id, full_name, role, email, password_hash, is_active) VALUES ('TEST-DUPLICATE', 'Synthetic duplicate', 'SUPERVISOR', $1, 'placeholder', false)",
+        [' PROVISIONING@example.invalid '],
+      ),
+    ).rejects.toMatchObject({
+      code: '23505',
+      constraint: 'users_normalized_email_unique',
+    });
+  });
+
+  it('rejects invalid authentication, role, unsupported scope, and client-generated IDs', async () => {
+    const payload = {
+      fullName: 'Synthetic Account',
+      email: 'validation@example.invalid',
+      role: 'REPORTING_USER',
+    };
+    for (const token of [undefined, 'Bearer invalid']) {
+      const request = http().post('/api/v1/accounts');
+      if (token) request.set('Authorization', token);
+      await request.send(payload).expect(401);
+    }
+    for (const fields of [
+      { role: 'UNSUPPORTED' },
+      { fullName: '   ' },
+      { email: 'invalid' },
+      { estateId: randomUUID(), divisionId: randomUUID() },
+      { companyUserId: 'USR-999' },
+    ]) {
+      await http()
+        .post('/api/v1/accounts')
+        .set('Authorization', 'Bearer ' + accessToken)
+        .send({ ...payload, ...fields })
+        .expect(400);
+    }
+  });
+
+  it.each([
+    ['SUPERVISOR', 'web', 'mobile'],
+    ['DISEASE_EXPERT', 'web', 'mobile'],
+    ['REPORTING_USER', 'web', 'mobile'],
+    ['FIELD_WORKER', 'mobile', 'web'],
+  ] as const)(
+    'provisions and activates %s with access only through its approved application',
+    async (role, allowed, denied) => {
+      const result = await http()
+        .post('/api/v1/accounts')
+        .set('Authorization', 'Bearer ' + accessToken)
+        .send({
+          fullName: 'Synthetic Account',
+          email: role.toLowerCase() + '@example.invalid',
+          role,
+        })
+        .expect(201);
+      const { id: createdId, companyUserId } = result.body as {
+        id: string;
+        companyUserId: string;
+      };
+      expect(result.body).toMatchObject({ status: 'pending' });
+      const stored = await db.query(
+        'SELECT role, is_active, (SELECT count(*) FROM organizational_assignments WHERE user_id=u.id) AS assignments FROM users u WHERE id=$1',
+        [createdId],
+      );
+      expect(stored.rows).toEqual([
+        { role, is_active: false, assignments: '0' },
+      ]);
+
+      const login = (application: 'web' | 'mobile') =>
+        http()
+          .post(base + '/login')
+          .send({ companyUserId, password: credentials.password, application });
+      expect(
+        (
+          await db.query('SELECT 1 FROM account_permissions WHERE user_id=$1', [
+            createdId,
+          ])
+        ).rowCount,
+      ).toBe(0);
+      await login(allowed).expect(401);
+      const activationToken = invitations.get(createdId);
+      const checked = await http()
+        .post(base + '/activation/verify')
+        .send({ activationToken })
+        .expect(200);
+      expect(checked.body).toEqual({
+        userId: createdId,
+        companyUserId,
+        fullName: expect.any(String),
+        requiresMfaEnrollment: false,
+      });
+      await http()
+        .post(base + '/activation/complete')
+        .send({ activationToken, newPassword: credentials.password })
+        .expect(200);
+      await login(denied).expect(401);
+      const signedIn = await login(allowed).expect(200);
+      expect(signedIn.body).toMatchObject({
+        user: { id: createdId, companyUserId, role },
+      });
+      const issued = signedIn.body as {
+        accessToken: string;
+        expiresIn: number;
+      };
+      const claims = new JwtService().decode<{
+        iss: string;
+        aud: string;
+        sub: string;
+        exp: number;
+        iat: number;
+      }>(issued.accessToken);
+      expect(claims.sub).toBe(createdId);
+      expect(claims.iss).toBe(process.env.JWT_ISSUER);
+      expect(claims.aud).toBe(
+        process.env.JWT_AUDIENCE + (allowed === 'mobile' ? '-mobile' : ''),
+      );
+      expect(claims.exp - claims.iat).toBe(issued.expiresIn);
+      expect(issued.expiresIn).toBe(Number(process.env.JWT_ACCESS_TOKEN_TTL));
+      const bearer = 'Bearer ' + issued.accessToken;
+      await http()
+        .get(base + '/me')
+        .set('Authorization', bearer)
+        .expect(200);
+      await http()
+        .post('/api/v1/accounts')
+        .set('Authorization', bearer)
+        .send({})
+        .expect(403);
+      await http()
+        .post(base + '/logout')
+        .set('Authorization', bearer)
+        .expect(204);
+      await http()
+        .get(base + '/me')
+        .set('Authorization', bearer)
+        .expect(401);
+    },
+  );
+
+  it('requires mobile reauthentication after revocation and never confers Review authority on a worker', async () => {
+    const { rows } = await db.query<{ company_user_id: string; id: string }>(
+      "SELECT id,company_user_id FROM users WHERE role='FIELD_WORKER' AND email='field_worker@example.invalid'",
+    );
+    expect(rows).toHaveLength(1);
+    const worker = rows[0];
+    const credentialsForWorker = {
+      companyUserId: worker.company_user_id,
+      password: credentials.password,
+    };
+    await http()
+      .post(base + '/login')
+      .send(credentialsForWorker)
+      .expect(401);
+    const login = async () => {
+      const reply = await http()
+        .post(base + '/login')
+        .send({ ...credentialsForWorker, application: 'mobile' })
+        .expect(200);
+      return 'Bearer ' + (reply.body as { accessToken: string }).accessToken;
+    };
+    const first = await login();
+    const profile = await http()
+      .get(base + '/profile?userId=' + randomUUID())
+      .set('Authorization', first)
+      .expect(200);
+    expect(profile.body).toMatchObject({
+      role: 'FIELD_WORKER',
+      companyUserId: (
+        await db.query('select company_user_id from users where id=$1', [
+          worker.id,
+        ])
+      ).rows[0].company_user_id,
+    });
+    expect(Object.keys(profile.body as object).sort()).toEqual([
+      'companyUserId',
+      'email',
+      'fullName',
+      'permissions',
+      'role',
+      'scopes',
+    ]);
+    for (const path of ['', '/statistics', '/' + worker.id])
+      await http()
+        .get('/api/v1/accounts' + path)
+        .set('Authorization', first)
+        .expect(403);
+    const context = await http()
+      .get(base + '/authorization-context')
+      .set('Authorization', first)
+      .expect(200);
+    expect(context.body).toMatchObject({
+      userId: worker.id,
+      role: 'FIELD_WORKER',
+      permissions: [],
+      grants: [],
+    });
+    const estateId = randomUUID(),
+      divisionId = randomUUID();
+    await http()
+      .post('/api/v1/internal/authorization/evaluate')
+      .set('X-Review-Service-Key', serviceKey)
+      .set('Authorization', first)
+      .send({
+        permission: 'review.queue.read_scoped',
+        estateId,
+        divisionId,
+        workspaceEstateId: estateId,
+        workspaceDivisionId: divisionId,
+      })
+      .expect(403);
+    await http()
+      .delete('/api/v1/accounts/' + worker.id + '/sessions')
+      .set('Authorization', 'Bearer ' + accessToken)
+      .expect(204);
+    await http()
+      .get(base + '/me')
+      .set('Authorization', first)
+      .expect(401);
+    const second = await login();
+    await http()
+      .get(base + '/me')
+      .set('Authorization', second)
+      .expect(200);
+    await http()
+      .post(base + '/logout-all')
+      .set('Authorization', second)
+      .expect(204);
+    await http()
+      .get(base + '/me')
+      .set('Authorization', second)
+      .expect(401);
+  });
+
+  it('checks database expiry, Administrator revocation and deactivation on every request', async () => {
+    const email = 'reporting_user@example.invalid';
+    const account = await db.query<{ id: string; company_user_id: string }>(
+      'SELECT id, company_user_id FROM users WHERE email=$1',
+      [email],
+    );
+    const { id: subject, company_user_id: companyUserId } = account.rows[0];
+    const signIn = () =>
+      http()
+        .post(base + '/login')
+        .send({
+          companyUserId,
+          password: credentials.password,
+          application: 'web',
+        });
+    const session = async () => {
+      const response = await signIn().expect(200);
+      return 'Bearer ' + (response.body as { accessToken: string }).accessToken;
+    };
+    const denied = (token: string) =>
+      http()
+        .get(base + '/me')
+        .set('Authorization', token)
+        .expect(401);
+    const expired = await session();
+    await db.query(
+      "UPDATE identity_sessions SET created_at=now()-interval '2 minutes', expires_at=now()-interval '1 minute' WHERE user_id=$1 AND revoked_at IS NULL",
+      [subject],
+    );
+    await denied(expired);
+    const revoked = await session();
+    await http()
+      .delete('/api/v1/accounts/' + subject + '/sessions')
+      .set('Authorization', 'Bearer ' + accessToken)
+      .expect(204);
+    await denied(revoked);
+    const disabled = await session();
+    await http()
+      .post('/api/v1/accounts/' + subject + '/status')
+      .set('Authorization', 'Bearer ' + accessToken)
+      .send({ status: 'deactivated' })
+      .expect(204);
+    await denied(disabled);
+    await signIn().expect(401);
+    const history = await db.query<{ event: string }>(
+      'SELECT event FROM management_events WHERE user_id=$1 ORDER BY created_at',
+      [subject],
+    );
+    expect(history.rows.map((row) => row.event)).toEqual([
+      'create',
+      'revoke',
+      'deactivated',
+    ]);
+  });
+
+  it('rejects an expired activation proof and leaves the account pending', async () => {
+    const result = await http()
+      .post('/api/v1/accounts')
+      .set('Authorization', 'Bearer ' + accessToken)
+      .send({
+        fullName: 'Synthetic Expired Invitation',
+        email: 'expired-invitation@example.invalid',
+        role: 'SUPERVISOR',
+      })
+      .expect(201);
+    const { id: createdId } = result.body as { id: string };
+    await db.query(
+      "UPDATE password_proofs SET created_at=now()-interval '2 minutes', expires_at=now()-interval '1 minute' WHERE user_id=$1 AND purpose='activation'",
+      [createdId],
+    );
+    const activationToken = invitations.get(createdId);
+    await http()
+      .post(base + '/activation/verify')
+      .send({ activationToken })
+      .expect(401);
+    await http()
+      .post(base + '/activation/complete')
+      .send({ activationToken, newPassword: credentials.password })
+      .expect(401);
+    const stored = await db.query(
+      'SELECT is_active, inactive_reason FROM users WHERE id=$1',
+      [createdId],
+    );
+    expect(stored.rows).toEqual([
+      { is_active: false, inactive_reason: 'pending' },
+    ]);
+  });
+
+  it('rolls back the account and proof if writing the create audit fails', async () => {
+    const email = 'rollback@example.invalid';
+    await db.query(`
+      CREATE FUNCTION public.identity_test_reject_create_audit() RETURNS trigger LANGUAGE plpgsql AS $audit_test$
+      BEGIN
+        IF NEW.event = 'create' AND EXISTS (
+          SELECT 1 FROM users WHERE id = NEW.user_id AND email = 'rollback@example.invalid'
+        ) THEN
+          RAISE EXCEPTION 'Synthetic test audit failure';
+        END IF;
+        RETURN NEW;
+      END;
+      $audit_test$;
+      CREATE TRIGGER identity_test_reject_create_audit
+      BEFORE INSERT ON management_events FOR EACH ROW
+      EXECUTE FUNCTION public.identity_test_reject_create_audit();
+    `);
+    try {
+      const before = invitations.size;
+      const proofs = await db.query(
+        'SELECT count(*) AS total FROM password_proofs',
+      );
+      await http()
+        .post('/api/v1/accounts')
+        .set('Authorization', 'Bearer ' + accessToken)
+        .send({
+          fullName: 'Synthetic Transaction Failure',
+          email,
+          role: 'SUPERVISOR',
+        })
+        .expect(503);
+      const users = await db.query('SELECT id FROM users WHERE email=$1', [
+        email,
+      ]);
+      expect(users.rowCount).toBe(0);
+      expect(
+        (await db.query('SELECT count(*) AS total FROM password_proofs')).rows,
+      ).toEqual(proofs.rows);
+      expect(invitations.size).toBe(before);
+    } finally {
+      await db.query(
+        'DROP TRIGGER identity_test_reject_create_audit ON management_events; DROP FUNCTION public.identity_test_reject_create_audit()',
+      );
+    }
+  });
+
+  it.each(['temporary', 'permanent', 'uncertain'])(
+    'preserves synchronous compensation for %s delivery failure pending lifecycle approval',
+    async (reason) => {
+      const email = reason + '@example.invalid';
+      await http()
+        .post('/api/v1/accounts')
+        .set('Authorization', 'Bearer ' + accessToken)
+        .send({
+          fullName: 'Synthetic Delivery Failure',
+          email,
+          role: 'SUPERVISOR',
+        })
+        .expect(503);
+      const state = await db.query(
+        "SELECT is_active, inactive_reason, p.consumed_at IS NOT NULL AS proof_consumed, EXISTS(SELECT 1 FROM management_events e WHERE e.user_id=u.id AND e.actor_id=$2 AND e.event='activation_delivery_failed') AS deactivation_audited FROM users u JOIN password_proofs p ON p.user_id=u.id WHERE u.email=$1",
+        [email, id],
+      );
+      expect(state.rows).toEqual([
+        {
+          is_active: false,
+          inactive_reason: 'deactivated',
+          proof_consumed: true,
+          deactivation_audited: true,
+        },
+      ]);
+    },
+  );
+
   it('creates distinct pending accounts concurrently and consumes activation once', async () => {
-    const create = () =>
+    const create = (email: string) =>
       http()
         .post('/api/v1/accounts')
         .set('Authorization', 'Bearer ' + accessToken)
         .send({
           fullName: 'Example',
-          email: 'synthetic@example.invalid',
+          email,
           role: 'SUPERVISOR',
         })
         .expect(201);
-    const created = await Promise.all([create(), create()]);
+    const created = await Promise.all([
+      create('synthetic-one@example.invalid'),
+      create('synthetic-two@example.invalid'),
+    ]);
     const accounts = created.map(
       (r) => r.body as { id: string; companyUserId: string },
     );
@@ -305,7 +826,10 @@ testSuite('Administrator MFA with isolated PostgreSQL', () => {
     const enrollmentAttempt = randomBytes(32).toString('base64url');
     await db.query(
       "INSERT INTO mfa_attempts (digest,user_id,purpose,version,expires_at) VALUES ($1,$2,'enrollment',0,now()+interval '1 minute')",
-      [createHash('sha256').update(enrollmentAttempt).digest('hex'), supervisorId],
+      [
+        createHash('sha256').update(enrollmentAttempt).digest('hex'),
+        supervisorId,
+      ],
     );
     await http()
       .post(base + '/mfa/enrollment/start')
@@ -361,12 +885,20 @@ testSuite('Administrator MFA with isolated PostgreSQL', () => {
       })
       .expect(201);
     const account = created.body as { id: string; companyUserId: string };
+    const provisioned = await db.query(
+      "SELECT p.permission FROM account_permissions p JOIN management_events e USING(user_id) JOIN users u ON u.id=p.user_id WHERE p.user_id=$1 AND e.actor_id=$2 AND e.event='administrator_management_provisioned' AND p.revoked_at IS NULL AND NOT u.is_active AND u.inactive_reason='pending'",
+      [account.id, id],
+    );
+    expect(provisioned.rows).toEqual([{ permission: 'identity.users.manage' }]);
     const activationToken = invitations.get(account.id);
     const verification = await http()
       .post(base + '/activation/verify')
       .send({ activationToken })
       .expect(200);
-    expect(verification.body).toMatchObject({
+    expect(verification.body).toEqual({
+      userId: account.id,
+      companyUserId: account.companyUserId,
+      fullName: 'Synthetic Activated Administrator',
       requiresMfaEnrollment: true,
     });
     await http()
@@ -400,6 +932,66 @@ testSuite('Administrator MFA with isolated PostgreSQL', () => {
       enrollment: { enrollmentId: expect.any(String) },
     });
     expect(login.body.accessToken).toBeUndefined();
+    const { enrollmentId } = (
+      login.body as {
+        enrollment: { enrollmentId: string };
+      }
+    ).enrollment;
+    const setup = await http()
+      .post(base + '/mfa/enrollment/start')
+      .send({ enrollmentId })
+      .expect(200);
+    const { setupKey: secret, qrCodeImage } = setup.body as {
+      setupKey: string;
+      qrCodeImage: string;
+    };
+    expect(qrCodeImage.startsWith('data:image/png;base64,')).toBe(true);
+    const confirm = (code: string) =>
+      http()
+        .post(base + '/mfa/enrollment/confirm')
+        .send({ enrollmentId, code });
+    const epoch = Math.floor(Date.now() / 30000) * 30;
+    const accepted = await Promise.all(
+      [-30, 0, 30].map((delta) => generate({ secret, epoch: epoch + delta })),
+    );
+    let expired = epoch - 120;
+    while (accepted.includes(await generate({ secret, epoch: expired })))
+      expired -= 30;
+    await confirm(await generate({ secret, epoch: expired })).expect(401);
+    const wrong = ['000000', '111111', '222222', '333333'].find(
+      (value) => !accepted.includes(value),
+    )!;
+    await confirm(wrong).expect(401);
+    const step = Math.floor(Date.now() / 30000) * 30;
+    const enrolled = await confirm(
+      await generate({ secret, epoch: step - 30 }),
+    ).expect(200);
+    expect(typeof enrolled.body.session.accessToken).toBe('string');
+    const next = await http()
+      .post(base + '/login')
+      .send({ ...credentials, companyUserId: account.companyUserId })
+      .expect(200);
+    expect(next.body.status).toBe('mfa_required');
+    expect(next.body.enrollment).toBeUndefined();
+    expect(next.body.accessToken).toBeUndefined();
+    const verified = await http()
+      .post(base + '/mfa/verify')
+      .send({
+        challengeId: next.body.challenge.challengeId,
+        code: await generate({ secret, epoch: step }),
+      })
+      .expect(200);
+    expect(verified.body.user.id).toBe(account.id);
+    const context = await http()
+      .get(base + '/authorization-context')
+      .set('Authorization', 'Bearer ' + verified.body.accessToken)
+      .expect(200);
+    expect(context.body).toMatchObject({
+      role: 'ADMINISTRATOR',
+      permissions: ['identity.users.manage'],
+      grants: [],
+      authenticationMethods: ['pwd', 'otp'],
+    });
   });
 
   it('requires a live Review grant and exact pair, rejects cross-account revocation, and emits invalidations', async () => {
@@ -504,6 +1096,18 @@ testSuite('Administrator MFA with isolated PostgreSQL', () => {
           ...fields,
         });
     await evaluate({}, 'invalid').expect(403);
+    // Correct length and encoding cannot establish another workload as Review.
+    await evaluate({}, randomBytes(32).toString('base64url')).expect(403);
+    await http()
+      .post('/api/v1/internal/authorization/evaluate')
+      .set('Authorization', token)
+      .send({})
+      .expect(403);
+    await http()
+      .post('/api/v1/internal/authorization/evaluate')
+      .set('X-Review-Service-Key', serviceKey)
+      .send({})
+      .expect(401);
     const decision = await evaluate().expect(200);
     expect(decision.body).toMatchObject({
       allowed: true,
@@ -515,6 +1119,11 @@ testSuite('Administrator MFA with isolated PostgreSQL', () => {
     });
     for (const permission of deniedKeys)
       await evaluate({ permission }).expect(400);
+    const unknownDivision = randomUUID();
+    await evaluate({
+      divisionId: unknownDivision,
+      workspaceDivisionId: unknownDivision,
+    }).expect(403);
     await evaluate({ divisionId: 'invalid' }).expect(400);
     await evaluate({ permission: 'review.details.read' }).expect(403);
     await evaluate({ workspaceEstateId: other }).expect(403);
