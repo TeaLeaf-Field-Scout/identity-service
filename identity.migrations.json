@@ -38,5 +38,20 @@
     "file": "0007_identity_operator_audit.sql",
     "when": 1797275409888,
     "sha256": "6c17087ec5eff6f1df45826124f5885eef300683286a7f916218b1cded76f508"
+  },
+  {
+    "file": "0008_unique_account_email.sql",
+    "when": 1798050258239,
+    "sha256": "bf20dba469a39b30bb4379fa79ee2b8c52ef166093583ba261822691a1b0d93f"
+  },
+  {
+    "file": "0009_activation_recovery.sql",
+    "when": 1798122531171,
+    "sha256": "b85f9dccd06f7fc09b44df49cd67f8bf3319c4f7b09313a0bf36a82ddf735485"
+  },
+  {
+    "file": "0010_administrator_management.sql",
+    "when": 1798169711413,
+    "sha256": "d02814979f96ecdd3169e7f7f3b27bc7dec5f802a5daa8811f4217ea2414f074"
   }
 ]

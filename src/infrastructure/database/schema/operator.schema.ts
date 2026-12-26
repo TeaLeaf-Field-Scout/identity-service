@@ -18,6 +18,7 @@ export const operatorAuditEvents = pgTable(
     targetUserId: uuid('target_user_id')
       .notNull()
       .references(() => users.id),
+    evidence: text('evidence'),
     purpose: text('purpose'),
     createdAt: timestamp('created_at', { withTimezone: true })
       .defaultNow()
@@ -34,7 +35,7 @@ export const operatorAuditEvents = pgTable(
     ),
     check(
       'identity_operator_audit_action',
-      sql`${table.action} in ('administrator_bootstrapped','administrator_activation_reissued','administrator_activation_revoked','mfa_enrollment_grant_issued','mfa_enrollment_grants_revoked')`,
+      sql`${table.action} in ('administrator_bootstrapped','administrator_activation_reissued','administrator_activation_revoked','mfa_enrollment_grant_issued','mfa_enrollment_grants_revoked','historical_exception_approved','activation_recovered','administrator_management_granted')`,
     ),
     check(
       'identity_operator_audit_purpose',

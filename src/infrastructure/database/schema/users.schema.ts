@@ -8,6 +8,7 @@
   boolean,
   integer,
   timestamp,
+  uniqueIndex,
 } from 'drizzle-orm/pg-core';
 
 import { sql } from 'drizzle-orm';
@@ -56,6 +57,9 @@ export const users = pgTable(
       .notNull(),
   },
   (t) => [
+    uniqueIndex('users_normalized_email_unique').on(
+      sql`lower(btrim(${t.email}))`,
+    ),
     check(
       'valid_inactivity',
       sql`${t.inactiveReason} is null or (not ${t.isActive} and ${t.inactiveReason} in ('pending','suspended','deactivated'))`,
