@@ -169,8 +169,8 @@ export class DrizzleMfaRepository implements MfaStore {
               },
             });
         },
-        async audit(event) {
-          await tx.insert(mfaAuditEvents).values({ userId: id, event });
+        async audit(event, sessionId) {
+          await tx.insert(mfaAuditEvents).values({ id: sessionId, userId: id, event });
         },
       });
     });

@@ -3,6 +3,7 @@ import { USER_ROLES } from '../../domain/entities/user.entity';
 import { reviewKeys } from '../../domain/permissions';
 export class InvitationResult {
   @ApiProperty({ format: 'uuid' }) userId!: string;
+  @ApiProperty() companyUserId!: string;
   @ApiProperty() fullName!: string;
   @ApiProperty() requiresMfaEnrollment!: boolean;
 }

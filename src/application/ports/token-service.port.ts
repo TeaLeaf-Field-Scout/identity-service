@@ -13,6 +13,7 @@ export interface TokenService {
     role: PublicUser['role'],
     version: number,
     mfaVersion?: number,
+    verifiedSessionId?: string,
   ): Promise<AccessToken>;
   verify(
     accessToken: string,

@@ -161,10 +161,10 @@ async function run() {
         const journal = await migrator.query(
           'SELECT count(*)::int AS count FROM drizzle.__drizzle_migrations',
         );
-        if (journal.rows[0].count !== 8)
+        if (journal.rows[0].count !== 11)
           throw new Error('Unexpected migration journal count');
         console.log(
-          'Isolated PostgreSQL: applied eight migrations, MFA permissions, and restricted operator functions',
+          'Isolated PostgreSQL: applied eleven migrations, MFA permissions, and restricted operator functions',
         );
       } finally {
         await migrator.end();
@@ -201,7 +201,9 @@ async function run() {
           [userId],
         );
         if (firstInvitation.rowCount !== 1 || !firstInvitation.rows[0].valid)
-          throw new Error('Initial activation must match the post-permission account version');
+          throw new Error(
+            'Initial activation must match the post-permission account version',
+          );
 
         await expectRejected(
           operatorClient.query(
@@ -216,11 +218,7 @@ async function run() {
           `SELECT * FROM identity_operator.issue_admin_activation(
             $1, $2, $3, clock_timestamp() + interval '1 hour'
           )`,
-          [
-            userId,
-            'admin@example.invalid',
-            replacementActivationDigest,
-          ],
+          [userId, 'admin@example.invalid', replacementActivationDigest],
         );
         if (
           invitation.rows[0].company_user_id !== companyUserId ||
@@ -246,19 +244,17 @@ async function run() {
           [replacementActivationDigest],
         );
         if (activation.rowCount !== 1 || activation.rows[0].consumed_at)
-          throw new Error('Activation proof was not stored as unconsumed digest');
+          throw new Error(
+            'Activation proof was not stored as unconsumed digest',
+          );
         const revokedActivation = await operatorClient.query(
           'SELECT identity_operator.revoke_admin_activation($1,$2,$3) AS revoked',
-          [
-            userId,
-            'admin@example.invalid',
-            replacementActivationDigest,
-          ],
+          [userId, 'admin@example.invalid', replacementActivationDigest],
         );
         if (!revokedActivation.rows[0].revoked)
           throw new Error('Administrator activation proof revocation failed');
         await admin.query(
-          "UPDATE public.users SET is_active=true,inactive_reason=NULL WHERE id=$1",
+          'UPDATE public.users SET is_active=true,inactive_reason=NULL WHERE id=$1',
           [userId],
         );
         const grantDigest = createHash('sha256')
@@ -275,7 +271,11 @@ async function run() {
             `SELECT * FROM identity_operator.issue_admin_mfa_grant(
               $1, $2, 'initial', $3
             )`,
-            [userId, 'other@example.invalid', createHash('sha256').update('wrong').digest('hex')],
+            [
+              userId,
+              'other@example.invalid',
+              createHash('sha256').update('wrong').digest('hex'),
+            ],
           ),
           'Wrong-account enrollment grant issuance was not rejected',
         );
@@ -310,11 +310,106 @@ async function run() {
             ),
             'Runtime role executed the operator-only grant function',
           );
+          const peer = await connect(
+            url('identity_test_operator', operatorPassword),
+          );
+          try {
+            await require('./management-provisioning.cjs')(admin, operatorClient, peer, runtimeClient, () => connect(url('identity_runtime', runtimePassword)));
+            for (const kind of ['generic', 'approved', 'password', 'failed']) {
+              const email = kind + '@example.invalid';
+              const id = randomBytes(16).toString('hex');
+              const args = [id, kind, email];
+              await admin.query('BEGIN');
+              await admin.query(
+                `INSERT INTO users(id,company_user_id,email,full_name,password_hash,role,is_active,inactive_reason)
+                VALUES($1,$2,$3,'Test','placeholder','ADMINISTRATOR',false,'pending')`,
+                args,
+              );
+              await admin.query(
+                "INSERT INTO management_events(user_id,actor_id,event) VALUES($1,$2,'create')",
+                [id, userId],
+              );
+              await admin.query(
+                "INSERT INTO password_proofs(user_id,purpose,digest,version,expires_at) VALUES($1,'activation',$2,1,now()+interval '1 hour')",
+                [id, randomBytes(32).toString('hex')],
+              );
+              await admin.query('COMMIT');
+              await admin.query('BEGIN');
+              await admin.query(
+                'UPDATE password_proofs SET consumed_at=clock_timestamp() WHERE user_id=$1',
+                [id],
+              );
+              await admin.query(
+                'INSERT INTO management_events(user_id,actor_id,event) VALUES($1,$2,$3)',
+                [
+                  id,
+                  userId,
+                  ['generic', 'approved'].includes(kind)
+                    ? 'deactivated'
+                    : 'activation_delivery_failed',
+                ],
+              );
+              await admin.query(
+                "UPDATE users SET inactive_reason='deactivated',authorization_version=2,updated_at=clock_timestamp() WHERE id=$1",
+                [id],
+              );
+              await admin.query('COMMIT');
+              if (kind === 'password')
+                await admin.query(
+                  "INSERT INTO security_events(user_id,event) VALUES($1,'password_changed')",
+                  [id],
+                );
+              if (kind === 'approved')
+                await admin.query(
+                  "INSERT INTO identity_operator_audit(id,target_user_id,action,operator_login,evidence) SELECT id,user_id,'historical_exception_approved',session_user,'fixture' FROM management_events WHERE user_id=$1 AND event='deactivated'",
+                  [id],
+                );
+              const sql = 'SELECT public.recover_failed_activation($1,$2,$3)';
+              await expectRejected(
+                runtimeClient.query(sql, args),
+                'runtime recovery',
+              );
+              await expectRejected(
+                operatorClient.query(sql, [id, kind, 'wrong@example.invalid']),
+                'email mismatch',
+              );
+              if (['generic', 'password'].includes(kind)) {
+                await expectRejected(
+                  operatorClient.query(sql, args),
+                  'unsafe recovery',
+                );
+                continue;
+              }
+              const results = await Promise.allSettled([
+                operatorClient.query(sql, args),
+                peer.query(sql, args),
+              ]);
+              if (results.filter((r) => r.status === 'fulfilled').length !== 1)
+                throw Error('race');
+              await expectRejected(
+                operatorClient.query(sql, args),
+                'repeat recovery',
+              );
+              const result = await admin.query(
+                `SELECT 1 FROM users u JOIN management_events m ON u.id=m.user_id
+                JOIN identity_operator_audit a ON a.id=m.operator_audit_id AND a.target_user_id=u.id
+                WHERE u.id=$1 AND NOT u.is_active AND u.inactive_reason='pending' AND u.authorization_version=3
+                AND m.event='activation_recovered' AND a.action=m.event`,
+                [id],
+              );
+              if (result.rowCount !== 1) throw Error('audit');
+            }
+            console.log(
+              'Isolated recovery eligibility, privilege, race, replay and audit checks passed',
+            );
+          } finally {
+            await peer.end();
+          }
         } finally {
           await runtimeClient.end();
         }
         const audit = await admin.query(
-          "SELECT action FROM public.identity_operator_audit WHERE target_user_id=$1 ORDER BY created_at,id",
+          'SELECT action FROM public.identity_operator_audit WHERE target_user_id=$1 ORDER BY created_at,id',
           [userId],
         );
         if (
@@ -362,7 +457,13 @@ async function run() {
       },
     );
     process.exitCode = tests.status ?? 1;
-  } catch {
+  } catch (err) {
+    console.error(
+      'failed SQL',
+      err.cause?.code ?? err.code,
+      err.cause?.position ?? err.position,
+      err.cause?.routine ?? err.routine,
+    );
     console.error(`MFA integration failed while ${stage}.`);
     process.exitCode = 1;
   } finally {

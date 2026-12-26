@@ -57,6 +57,27 @@
       "when": 1797275409888,
       "tag": "0007_identity_operator_audit",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798050258239,
+      "tag": "0008_unique_account_email",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798122531171,
+      "tag": "0009_activation_recovery",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798169711413,
+      "tag": "0010_administrator_management",
+      "breakpoints": true
     }
   ]
 }

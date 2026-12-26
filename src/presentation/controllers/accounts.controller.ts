@@ -1,4 +1,6 @@
-﻿import { Type } from 'class-transformer';
+﻿import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
+import { randomUUID } from 'node:crypto';
+import { Transform, Type } from 'class-transformer';
 import {
   manageUsers,
   reviewKeys,
@@ -17,6 +19,8 @@ import {
   UseGuards,
   Param,
   ParseUUIDPipe,
+  BadRequestException,
+  ServiceUnavailableException,
   ConflictException,
   ForbiddenException,
   Injectable,
@@ -29,6 +33,7 @@ import {
   ApiResponse,
   ApiBearerAuth,
   ApiProperty,
+  ApiSchema,
   ApiTags,
 } from '@nestjs/swagger';
 import {
@@ -45,7 +50,11 @@ import {
   Matches,
   MaxLength,
 } from 'class-validator';
-import { Accounts } from '../../application/use-cases/accounts';
+import {
+  Accounts,
+  ActivationDeliveryFailed,
+  ActivationRecipientDenied,
+} from '../../application/use-cases/accounts';
 import { Authorization } from '../../application/use-cases/authorization';
 import { Denied, Conflict } from '../../application/ports/accounts.port';
 import { USER_ROLES, type PublicUser } from '../../domain/entities/user.entity';
@@ -78,9 +87,28 @@ class GrantSet {
   @Type(() => ReviewItem)
   grants!: ReviewItem[];
 }
+@ApiSchema({ additionalProperties: false })
 class CreateAccount {
-  @ApiProperty() @Matches(/\S/u) @MaxLength(150) fullName!: string;
-  @ApiProperty() @IsEmail() @MaxLength(255) email!: string;
+  @ApiProperty({ maxLength: 150, description: 'Trimmed before validation' })
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
+  @Matches(/\S/u)
+  @MaxLength(150)
+  fullName!: string;
+
+  @ApiProperty({
+    format: 'email',
+    maxLength: 255,
+    description: 'Trimmed and lowercased before validation',
+  })
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim().toLowerCase() : value,
+  )
+  @IsEmail()
+  @MaxLength(255)
+  email!: string;
+
   @ApiProperty({ enum: [...USER_ROLES] })
   @IsIn(USER_ROLES)
   role!: PublicUser['role'];
@@ -89,6 +117,22 @@ class Status {
   @ApiProperty({ enum: [...targets] }) @IsIn(targets) status!: Target;
 }
 function failure(error: unknown): never {
+  if (error instanceof ActivationRecipientDenied)
+    throw new BadRequestException({
+      error: {
+        code: 'ACTIVATION_RECIPIENT_DENIED',
+        message: 'Recipient is not approved for activation email',
+        correlationId: randomUUID(),
+      },
+    });
+  if (error instanceof ActivationDeliveryFailed)
+    throw new ServiceUnavailableException({
+      error: {
+        code: 'ACTIVATION_DELIVERY_FAILED',
+        message: 'Activation delivery could not be confirmed',
+        correlationId: randomUUID(),
+      },
+    });
   if (error instanceof Conflict) throw new ConflictException();
   if (error instanceof Denied) throw new ForbiddenException();
   return authFailure(error);
@@ -134,10 +178,19 @@ export class AccountsController {
   ) {
     return this.accounts.review(principal(req), id, body).catch(failure);
   }
-  @ApiCreatedResponse({ type: CreationResult }) @Post() create(
-    @Req() req: AuthenticatedRequest,
-    @Body() body: CreateAccount,
-  ) {
+  @ApiCreatedResponse({
+    type: CreationResult,
+    description: 'Pending account; activation email accepted for delivery',
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Invalid request or unsupported fields',
+  })
+  @ApiResponse({ status: 409, description: 'Account email already registered' })
+  @Post()
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  create(@Req() req: AuthenticatedRequest, @Body() body: CreateAccount) {
     return this.accounts.create(principal(req), body).catch(failure);
   }
   @Post(':id/status') @HttpCode(204) status(

@@ -1,0 +1,17 @@
+# Administrator provisioning • 0010
+
+[SQL](../drizzle/0010_administrator_management.sql)
+
+SHA-256 d02814979f96ecdd3169e7f7f3b27bc7dec5f802a5daa8811f4217ea2414f074. Verify with npm run check:migrations. No changes to 0000–0009.
+
+## Security review
+
+The original bootstrap reserved the first user number and granted management explicitly. Ordinary creation inserted a pending user and proof only. The role catalogue establishes eligibility. Management checks require current MFA and a live explicit grant. Activation and MFA confirmation do not assign permissions.
+
+The approved baseline for new Administrators is exactly identity.users.manage. Other roles have no automatic account permissions. Supervisor queue and detail access each require a scoped grant. No scope, Cases, Analytics or Capture grants follow from a role. Existing users are never backfilled.
+
+* Runtime only calls public.create_managing_administrator inside Create User. Its fixed search path excludes writable application schemas and all persistent objects are schema qualified. PUBLIC and bootstrap have no execute privilege. No permission table write grants. The locked actor, active matching session and version, successful MFA audit with the session UUID, enrolled factor and current management authority must agree. A new successful MFA login is needed for sessions predating this binding. The JWT format and authentication requirements are unchanged.
+* The function accepts no target role, permission or existing target ID. The INSERT generates the target UUID. Only its returned row receives the grant. Conflicting Company IDs never select an existing row. Actor-linked administrator_management_provisioned records the assignment. The activation proof uses the post-trigger version. The enclosing transaction also records create. An exception rolls the writes back. As with existing creation, PostgreSQL sequence numbers can have gaps after rollback and must never be reset.
+* Existing accounts require explicit independent approval. With the individual operator environment configured, run node -r ts-node/register scripts/identity-operator.ts grant-management. Check the database first. Supply verified UUID, Company User ID and current authorization version. Verify the displayed name and registered address against the approval before typing GRANT. Do not use a runtime, migration or superuser login. The function locks the active Administrator and enrolled factor, rejects existing authority and stale versions, verifies the trigger increment, revokes sessions, and links administrator_management_granted events by audit UUID. No credentials or MFA material are returned.
+* Verification after assignment must include one live permission, version increment, no surviving old sessions, linked events and fresh MFA login. Compare protected accounts and identities against preflight. Operations do not grant broad database access. Existing application and DB credentials remain trusted infrastructure. SQL corroborates MFA using the existing application's successful audit event, it does not independently validate authenticator codes or JWT signatures. Protect the runtime credential, which already writes sessions and MFA events.
+* Isolated checks cover both functions, invalid session and actor, absent MFA, role and target restrictions, stale and repeated calls, direct writes, concurrent creation, unique grant, audit failure rollback, activation, subsequent MFA and authorization context. Browser tests use intercepted data separately. No production rollout is implied.

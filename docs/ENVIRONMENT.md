@@ -17,7 +17,7 @@ Use identity_runtime in DATABASE_URL and identity_migrator only in the migration
 
 MFA requires issuer, active key ID, a comma-separated id=base64url keyring and an independent digest key. Provision all four together through an approved private channel. Production requires the full configuration. Blank development MFA settings cannot complete Administrator MFA. Keep REVIEW_SERVICE_KEY blank until separately provisioned. It requires a distinct random 32-byte base64url key.
 
-Identity email delivery defaults to `IDENTITY_DELIVERY_PROVIDER=disabled`. SMTP requires an explicit provider selection, sender, host, and (if used) paired username/password. Local development allows only loopback SMTP and exact recipients from `IDENTITY_DELIVERY_ALLOWED_RECIPIENTS`; run the local Mailpit service described in [operator operations](OPERATOR-OPERATIONS.md). Automated test mode rejects SMTP. Production additionally requires explicit provider approval, TLS and an HTTPS Web origin. Never place secrets in `VITE_*` settings, command arguments, or version control.
+Identity email delivery defaults to `IDENTITY_DELIVERY_PROVIDER=disabled`. SMTP requires an explicit provider selection, sender, host, and (if used) paired username/password. Local development defaults to restricted loopback delivery. Mailpit requires an exact list of synthetic addresses. For authorized registration through the private TLS relay, see [delivery modes](REGISTRATION-DELIVERY.md). Automated test mode rejects SMTP. Production additionally requires explicit provider approval, TLS and an HTTPS Web origin. Never place secrets in `VITE_*` settings, command arguments, or version control.
 
 ## Docker
 

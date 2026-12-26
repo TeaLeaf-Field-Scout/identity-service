@@ -27,6 +27,10 @@ See [OpenAPI](../identity.openapi.json) for field constraints, authentication an
 | POST /api/v1/internal/authorization/evaluate | Evaluation | 200 Decision, 401 -, 403 -, 503 - |
 | GET /api/v1/accounts/{id}/review-grants | - | 200 ManagedGrants, 401 -, 403 -, 409 -, 503 - |
 | PUT /api/v1/accounts/{id}/review-grants | GrantSet | 200 ManagedGrants, 401 -, 403 -, 409 -, 503 - |
+| GET /api/v1/auth/profile | - | 200 SelfProfile |
+| GET /api/v1/accounts | Directory query | 200 DirectoryPage |
+| GET /api/v1/accounts/statistics | - | 200 AccountStatistics |
+| GET /api/v1/accounts/{id} | - | 200 DirectoryEntry, 404 - |
 | POST /api/v1/accounts | CreateAccount | 201 CreationResult, 401 -, 403 -, 409 -, 503 - |
 | POST /api/v1/accounts/{id}/status | Status | 204 -, 401 -, 403 -, 409 -, 503 - |
 | DELETE /api/v1/accounts/{id}/sessions | - | 204 -, 401 -, 403 -, 409 -, 503 - |
@@ -48,7 +52,7 @@ Question marks indicate optional fields in the snapshot.
 - **MfaConfirmationResponse** — session (LoginResponseDto), recoveryCodes (string[])
 - **MfaRecoveryDto** — companyUserId (string), password (string), recoveryCode (string)
 - **Invitation** — activationToken (string)
-- **InvitationResult** — userId (string), fullName (string), requiresMfaEnrollment (boolean)
+- **InvitationResult** — userId (string), companyUserId (string), fullName (string), requiresMfaEnrollment (boolean)
 - **Complete** — newPassword (string), activationToken (string)
 - **Forgot** — companyUserId (string)
 - **RecoveryResult** — recoveryId (string), codeExpiresAt (string), resendAvailableAt (string)
@@ -68,9 +72,11 @@ Question marks indicate optional fields in the snapshot.
 - **CreationResult** — id (string), companyUserId (string), status (string)
 - **Status** — status (string)
 
+[Read DTOs, query validation, filters and ordering](../docs/IDENTITY-READS.md) cover SelfProfile, DirectoryPage, DirectoryEntry and AccountStatistics.
+
 ## Access and interpretation
 
-All paths include the version prefix except the starter root. The development Swagger UI is outside this registry. Thirteen operations declare bearer authentication. These are /auth/me, the four session controls, password change, authorization context, the internal evaluation and all five account operations. Internal evaluation additionally requires X-Review-Service-Key and a delegated Web bearer. Its allowed boolean is Review-specific. Never call it from a frontend.
+All paths include the version prefix except the starter root. The development Swagger UI is outside this registry. Protected routes include self profile, current user, session controls, password change, authorization context, internal evaluation and all account operations. Internal evaluation additionally requires X-Review-Service-Key and a delegated Web bearer. Its allowed boolean is Review-specific. Never call it from a frontend.
 
 The table reports declared OpenAPI statuses. Guard and validation failures can also return 401, 403 or 400 even where an operation declares only success. Session list entries carry id, createdAt and expiresAt. The generic challenge and enrollment objects contain challengeId and enrollmentId respectively. See [client handling](../docs/FRONTEND.md). No versioned refresh, account list, filtering or pagination endpoint exists.
 

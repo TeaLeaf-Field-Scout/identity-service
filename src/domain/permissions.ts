@@ -34,6 +34,17 @@ export const reviewKeys = Object.freeze([
 export type ReviewKey = (typeof reviewKeys)[number];
 export const manageUsers = 'identity.users.manage' as const;
 
+// New accounts only. Organizational and resource scopes always require a separate grant.
+export const creationPermissions: Readonly<
+  Record<Role, readonly (typeof manageUsers)[]>
+> = Object.freeze({
+  ADMINISTRATOR: Object.freeze([manageUsers]),
+  SUPERVISOR: Object.freeze([]),
+  DISEASE_EXPERT: Object.freeze([]),
+  REPORTING_USER: Object.freeze([]),
+  FIELD_WORKER: Object.freeze([]),
+});
+
 const review = {
   owner: 'Review',
   scope: 'pair',

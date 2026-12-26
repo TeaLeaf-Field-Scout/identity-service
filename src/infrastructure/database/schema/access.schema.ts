@@ -10,6 +10,7 @@ import {
   foreignKey,
   index,
 } from 'drizzle-orm/pg-core';
+import { operatorAuditEvents } from './operator.schema';
 import { users, userRoleEnum } from './users.schema';
 
 const id = () => uuid('id').defaultRandom().primaryKey();
@@ -198,18 +199,18 @@ export const managementEvents = pgTable(
   'management_events',
   {
     id: id(),
-    actorId: uuid('actor_id')
-      .notNull()
-      .references(() => users.id),
+    actorId: uuid('actor_id').references(() => users.id),
+    operatorAuditId: uuid('operator_audit_id').references(() => operatorAuditEvents.id),
     userId: user(),
     event: text('event').notNull(),
     createdAt: created(),
   },
   (t) => [
+    check('management_actor', sql`(${t.event} in ('activation_recovered','administrator_management_granted')) = (${t.actorId} is null) and (${t.actorId} is null) = (${t.operatorAuditId} is not null)`),
     index('managed_user').on(t.userId, t.createdAt),
     check(
       'management_action',
-      sql`${t.event} in ('create','suspended','deactivated','active','revoke','review_grants')`,
+      sql`${t.event} in ('create','suspended','deactivated','active','revoke','review_grants','activation_delivery_failed','activation_recovered','administrator_management_granted','administrator_management_provisioned')`,
     ),
   ],
 );
