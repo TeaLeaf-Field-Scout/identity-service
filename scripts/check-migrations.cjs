@@ -7,7 +7,7 @@ const root = path.resolve(__dirname, '..');
 const manifest = require('../identity.migrations.json');
 const journal = require('../drizzle/meta/_journal.json');
 assert.equal(journal.dialect, 'postgresql');
-assert.equal(manifest.length, 18);
+assert.equal(manifest.length, 19);
 assert.equal(journal.entries.length, manifest.length);
 const files = readdirSync(path.join(root, 'drizzle'))
   .filter((f) => f.endsWith('.sql'))
@@ -44,5 +44,5 @@ for (const [i, migration] of manifest.entries()) {
   previousSnapshot = snapshot;
 }
 console.log(
-  'Verified eighteen PostgreSQL migrations, journal order, and snapshot chain.',
+  'Verified nineteen PostgreSQL migrations, journal order, and snapshot chain.',
 );

@@ -22,7 +22,7 @@ module.exports = async function checkManagement(
       );
     return args;
   };
-  const args = await create('MGMT', 'ADMINISTRATOR', true, true);
+  const args = await create('USR-99999888', 'ADMINISTRATOR', true, true);
   const id = args[0];
   const denied = [
     await create('NONADMIN', 'SUPERVISOR', true, true),

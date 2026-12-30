@@ -4537,13 +4537,46 @@
           "target": {
             "type": "string",
             "nullable": true
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "management",
+              "identity",
+              "operator"
+            ]
+          },
+          "actorType": {
+            "type": "string",
+            "enum": [
+              "account",
+              "operator",
+              "unknown"
+            ]
+          },
+          "permission": {
+            "type": "string",
+            "nullable": true
+          },
+          "ticket": {
+            "type": "string",
+            "nullable": true
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
           "occurredAt",
           "event",
           "actor",
-          "target"
+          "target",
+          "source",
+          "actorType",
+          "permission",
+          "ticket",
+          "reason"
         ]
       },
       "AuditLinePage": {

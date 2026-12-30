@@ -88,5 +88,10 @@
     "file": "0017_security_alerts.sql",
     "when": 1798313001323,
     "sha256": "3b37434c5ac69bf84bd3cc9aa2d4d8e594aaaacfcb4bf417390bf0673e9e98c4"
+  },
+  {
+    "file": "0018_operator_audit.sql",
+    "when": 1798601834074,
+    "sha256": "f700ed2ac1471fb5ebb948bc24e9144fd9febeca012caa03ae9e9b4ef0ae4f5d"
   }
 ]

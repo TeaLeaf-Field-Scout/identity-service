@@ -146,7 +146,7 @@ Only active entries are operational in v1. Approved design entries await service
 - **StaffInput** reason string, version number, employeeId string
 - **RoleResult** version number, role string
 - **RoleInput** reason string, version number, role string
-- **AuditLine** occurredAt string, event string, actor string or null, target string or null
+- **AuditLine** occurredAt string, event string, actor string or null, target string or null, source management/identity/operator, actorType account/operator/unknown, permission, ticket and reason each string or null. Operator records have no actor ID or recorded reason.
 - **AuditLinePage** total number, items AuditLine[]
 - **Revision** defaultLanguage string, timeZone string, dateFormat string, version number, id string, state string, createdAt string
 - **Settings** version number, draft object or null, published object or null

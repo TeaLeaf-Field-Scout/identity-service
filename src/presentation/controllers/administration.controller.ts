@@ -256,6 +256,13 @@ class AuditLine {
   @ApiProperty() event!: string;
   @ApiProperty({ type: String, nullable: true }) actor!: string | null;
   @ApiProperty({ type: String, nullable: true }) target!: string | null;
+  @ApiProperty({ enum: ['management', 'identity', 'operator'] })
+  source!: 'management' | 'identity' | 'operator';
+  @ApiProperty({ enum: ['account', 'operator', 'unknown'] })
+  actorType!: 'account' | 'operator' | 'unknown';
+  @ApiProperty({ type: String, nullable: true }) permission!: string | null;
+  @ApiProperty({ type: String, nullable: true }) ticket!: string | null;
+  @ApiProperty({ type: String, nullable: true }) reason!: string | null;
 }
 class EstateResultPage {
   @ApiProperty() total!: number;

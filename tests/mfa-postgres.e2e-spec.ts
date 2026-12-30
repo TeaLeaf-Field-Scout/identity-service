@@ -1863,17 +1863,126 @@ testSuite('Administrator MFA with isolated PostgreSQL', () => {
       .set(auth)
       .expect(200);
     const items = (audit.body as { items: object[] }).items;
-    expect(Object.keys(items[0]).sort()).toEqual([
+    const fields = [
       'actor',
+      'actorType',
       'event',
       'occurredAt',
+      'permission',
+      'reason',
+      'source',
       'target',
-    ]);
+      'ticket',
+    ];
+    expect(Object.keys(items[0]).sort()).toEqual(fields);
+    expect(items[0]).toMatchObject({
+      source: 'identity',
+      actorType: 'account',
+    });
     await http()
       .get('/api/v1/audit-events?since=2001-01-01T00:00:00Z')
       .set(auth)
       .expect(400);
     await http().get('/api/v1/roles/ADMINISTRATOR').set(auth).expect(200);
+  });
+  it('limits operator audit visibility and paginates real synthetic grants and revocations', async () => {
+    const path = '/api/v1/audit-events';
+    await http().get(path).expect(401);
+    await http().get(path).set('Authorization', grantOnly).expect(403);
+    const query = (params: Record<string, string | number>) =>
+      http()
+        .get(path)
+        .set('Authorization', 'Bearer ' + accessToken)
+        .query({ search: 'test-42', ...params })
+        .expect(200);
+    const all = (await query({})).body as {
+      total: number;
+      items: Array<Record<string, string>>;
+    };
+    expect(all.total).toBe(10);
+    const first = all.items[0];
+    for (const item of all.items) {
+      expect(item).toEqual({
+        event: expect.stringMatching(/^capability_(granted|revoked)$/),
+        source: 'operator',
+        actor: null,
+        actorType: 'operator',
+        reason: null,
+        permission: expect.stringMatching(
+          /^identity[.](organization[.]manage|audit[.]read|staff[.]manage|settings[.]manage|roles[.]manage)$/,
+        ),
+        ticket: 'TEST-42',
+        target: expect.stringMatching(/^USR-[0-9]+$/),
+        occurredAt: expect.any(String),
+      });
+    }
+    const times = all.items.map((row) => Date.parse(row.occurredAt));
+    expect(times).toEqual([...times].sort((a, b) => b - a));
+    for (const page of [1, 2]) {
+      expect((await query({ page, pageSize: 5 })).body).toEqual({
+        total: 10,
+        items: all.items.slice((page - 1) * 5, page * 5),
+      });
+    }
+    expect(
+      (await query({ event: 'capability_granted', target: first.target })).body,
+    ).toMatchObject({ total: 5 });
+    expect(
+      (await query({ actor: first.target })).body,
+    ).toMatchObject({ total: 0 });
+    await db.query(
+      "INSERT INTO identity_operator_audit(operator_login,action,target_user_id,evidence) SELECT 'hidden_login','capability_granted',(SELECT id FROM users WHERE company_user_id=$1),value FROM unnest($2::text[]) AS value",
+      [
+        first.target,
+        [
+          'bad-json',
+          ...['TIE-123', 'TIE-456', 'bad ticket'].map((ticket) =>
+            JSON.stringify({
+              permission: 'identity.audit.read',
+              ticket,
+              reason: 'untrusted',
+              grantId: id,
+            }),
+          ),
+          JSON.stringify({
+            permission: 'identity.users.manage',
+            ticket: 'TIE-789',
+          }),
+        ],
+      ],
+    );
+    const tied = (
+      await query({ search: 'TIE-', target: first.target })
+    ).body as { total: number; items: object[] };
+    expect(tied.total).toBe(2);
+    for (const page of [1, 2]) {
+      expect(
+        (
+          await query({
+            search: 'TIE-',
+            target: first.target,
+            page,
+            pageSize: 1,
+          })
+        ).body,
+      ).toEqual({ total: 2, items: [tied.items[page - 1]] });
+    }
+    expect(
+      (await query({ search: 'operator', target: first.target, event: 'capability_granted' }))
+        .body,
+    ).toMatchObject({
+      total: 8,
+      items: expect.arrayContaining([
+        expect.objectContaining({ ticket: null, reason: null }),
+      ]),
+    });
+    expect((await query({ search: 'hidden_login' })).body).toMatchObject({
+      total: 0,
+    });
+    expect(
+      (await query({ search: 'operator', event: 'administrator_bootstrapped' }))
+        .body,
+    ).toMatchObject({ total: 0 });
   });
   it('rejects expired challenges and disabled accounts', async () => {
     const response = await http()

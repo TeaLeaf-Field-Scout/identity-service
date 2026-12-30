@@ -127,6 +127,13 @@
       "when": 1798313001323,
       "tag": "0017_security_alerts",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798601834074,
+      "tag": "0018_operator_audit",
+      "breakpoints": true
     }
   ]
 }
