@@ -35,7 +35,7 @@ export const operatorAuditEvents = pgTable(
     ),
     check(
       'identity_operator_audit_action',
-      sql`${table.action} in ('administrator_bootstrapped','administrator_activation_reissued','administrator_activation_revoked','mfa_enrollment_grant_issued','mfa_enrollment_grants_revoked','historical_exception_approved','activation_recovered','administrator_management_granted')`,
+      sql`${table.action} in ('administrator_bootstrapped','administrator_activation_reissued','administrator_activation_revoked','mfa_enrollment_grant_issued','mfa_enrollment_grants_revoked','historical_exception_approved','activation_recovered','administrator_management_granted','capability_granted','capability_revoked')`,
     ),
     check(
       'identity_operator_audit_purpose',

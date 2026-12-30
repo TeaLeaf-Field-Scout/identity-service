@@ -53,5 +53,45 @@
     "file": "0010_administrator_management.sql",
     "when": 1798169711413,
     "sha256": "d02814979f96ecdd3169e7f7f3b27bc7dec5f802a5daa8811f4217ea2414f074"
+  },
+  {
+    "file": "0011_guard_failed_activation.sql",
+    "when": 1798262425289,
+    "sha256": "44d17cf4fd5dd052056afb685f2e9ee5442c194dbacf90cb4d122db9418b7c3a"
+  },
+  {
+    "file": "0012_personal_history.sql",
+    "when": 1798263734620,
+    "sha256": "1c94e81e17ea6a38c0485833af93818d7d6f1bf077edb055ff96cb67df81deb9"
+  },
+  {
+    "file": "0013_organization_controls.sql",
+    "when": 1798263953868,
+    "sha256": "13b7f8910eb8643e9c92c7b006c8fb203d6905e9fc09a951ab172e3da0024b71"
+  },
+  {
+    "file": "0014_unique_active_pair.sql",
+    "when": 1798264190307,
+    "sha256": "91a9f8f8294712bd729d959693148949defa680364a774dbaf64c44d581885e5"
+  },
+  {
+    "file": "0015_operator_capabilities.sql",
+    "when": 1798281152223,
+    "sha256": "6617b147e5d077f17e8bb6930c1ae3db41b4d671a1f2a7d02bdf0e3522f9a92a"
+  },
+  {
+    "file": "0016_verified_contact.sql",
+    "when": 1798281283779,
+    "sha256": "8b579199aec3f274bd70f37a5adbca87b079058abde9217f22e4800a423e3105"
+  },
+  {
+    "file": "0017_security_alerts.sql",
+    "when": 1798313001323,
+    "sha256": "3b37434c5ac69bf84bd3cc9aa2d4d8e594aaaacfcb4bf417390bf0673e9e98c4"
+  },
+  {
+    "file": "0018_operator_audit.sql",
+    "when": 1798601834074,
+    "sha256": "f700ed2ac1471fb5ebb948bc24e9144fd9febeca012caa03ae9e9b4ef0ae4f5d"
   }
 ]

@@ -132,6 +132,28 @@ describe('isolated identity delivery', () => {
       adapter.sendSecurityNotice('fixture', recipient, 'password_changed'),
     ).rejects.toMatchObject({ reason: 'uncertain' });
   });
+  it('renders independent contact notices without exposing a proof in the subject', () => {
+    const kinds = ['current', 'proposed', 'reminder'] as const;
+    const subjects = new Set<string>();
+    for (const kind of kinds) {
+      const message = renderIdentityEmail(
+        { kind, value: '<fixture>' },
+        local.WEB_APP_ORIGIN,
+      );
+      expect(message.subject).not.toContain('fixture');
+      expect(message.text).toContain('<fixture>');
+      expect(message.html).toContain('&lt;fixture&gt;');
+      expect(message.html).not.toContain('<fixture>');
+      subjects.add(message.subject);
+    }
+    expect(subjects.size).toBe(3);
+    expect(
+      renderIdentityEmail(
+        { kind: 'security', notice: 'account_activated' },
+        local.WEB_APP_ORIGIN,
+      ).text,
+    ).toContain('activated');
+  });
   it('renders multipart activation, recovery, enrollment and security content with safe markup', () => {
     const a = renderIdentityEmail(
       {

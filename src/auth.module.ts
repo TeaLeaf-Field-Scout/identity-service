@@ -1,4 +1,11 @@
-﻿import { DirectoryController } from './presentation/controllers/directory.controller';
+import { SecurityNotices } from './infrastructure/delivery/security-notices';
+import { ContactController } from './presentation/controllers/contact.controller';
+import { AdministrationController } from './presentation/controllers/administration.controller';
+import {
+  PersonalController,
+  WorkspaceOperations,
+} from './presentation/controllers/workspace.controller';
+import { DirectoryController } from './presentation/controllers/directory.controller';
 import {
   AccountsController,
   ManagementGuard,
@@ -102,10 +109,15 @@ import { MfaController } from './presentation/controllers/mfa.controller';
     SessionController,
     PasswordController,
     AccessController,
+    AdministrationController,
+    PersonalController,
+    ContactController,
     DirectoryController,
     AccountsController,
   ],
   providers: [
+    WorkspaceOperations,
+    SecurityNotices,
     ManagementGuard,
     { provide: ACCOUNTS, useClass: DrizzleAccountsRepository },
     {
@@ -255,6 +267,8 @@ export class AuthModule implements NestModule {
         SessionController,
         PasswordController,
         AccessController,
+        AdministrationController,
+        PersonalController,
         DirectoryController,
         AccountsController,
       );

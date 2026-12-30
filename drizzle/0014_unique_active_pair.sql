@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "active_pair_unique" ON "organizational_assignments" USING btree ("user_id","estate_id","division_id") WHERE "organizational_assignments"."revoked_at" is null;

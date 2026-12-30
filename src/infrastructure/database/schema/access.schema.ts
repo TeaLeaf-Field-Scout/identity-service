@@ -7,6 +7,7 @@ import {
   integer,
   check,
   unique,
+  uniqueIndex,
   foreignKey,
   index,
 } from 'drizzle-orm/pg-core';
@@ -42,13 +43,31 @@ export const sessions = pgTable(
 );
 export const estates = pgTable(
   'estates',
-  { id: id(), code: text('code').unique().notNull(), createdAt: created() },
-  (t) => [check('estate_code', sql`length(trim(${t.code}))>0`)],
+  {
+    id: id(),
+    code: text('code').unique().notNull(),
+    createdAt: created(),
+    name: text('name'),
+    region: text('region'),
+    status: text('status').notNull().default('active'),
+    version: integer('version').notNull().default(1),
+  },
+  (t) => [
+    check(
+      'estate_status',
+      sql`${t.status} in ('active','inactive') and ${t.version}>0`,
+    ),
+    uniqueIndex('estate_name_unique').on(sql`lower(btrim(${t.name}))`),
+    check('estate_code', sql`length(trim(${t.code}))>0`),
+  ],
 );
 export const divisions = pgTable(
   'divisions',
   {
     id: id(),
+    name: text('name'),
+    status: text('status').notNull().default('active'),
+    version: integer('version').notNull().default(1),
     estateId: uuid('estate_id')
       .notNull()
       .references(() => estates.id),
@@ -56,6 +75,14 @@ export const divisions = pgTable(
     createdAt: created(),
   },
   (t) => [
+    check(
+      'division_status',
+      sql`${t.status} in ('active','inactive') and ${t.version}>0`,
+    ),
+    uniqueIndex('division_name_unique').on(
+      t.estateId,
+      sql`lower(btrim(${t.name}))`,
+    ),
     unique().on(t.estateId, t.id),
     unique().on(t.estateId, t.code),
     check('division_code', sql`length(trim(${t.code}))>0`),
@@ -76,6 +103,9 @@ export const assignments = pgTable(
       columns: [t.estateId, t.divisionId],
       foreignColumns: [divisions.estateId, divisions.id],
     }),
+    uniqueIndex('active_pair_unique')
+      .on(t.userId, t.estateId, t.divisionId)
+      .where(sql`${t.revokedAt} is null`),
     index('assignment_owner').on(t.userId),
     check(
       'assignment_dates',
@@ -200,13 +230,18 @@ export const managementEvents = pgTable(
   {
     id: id(),
     actorId: uuid('actor_id').references(() => users.id),
-    operatorAuditId: uuid('operator_audit_id').references(() => operatorAuditEvents.id),
+    operatorAuditId: uuid('operator_audit_id').references(
+      () => operatorAuditEvents.id,
+    ),
     userId: user(),
     event: text('event').notNull(),
     createdAt: created(),
   },
   (t) => [
-    check('management_actor', sql`(${t.event} in ('activation_recovered','administrator_management_granted')) = (${t.actorId} is null) and (${t.actorId} is null) = (${t.operatorAuditId} is not null)`),
+    check(
+      'management_actor',
+      sql`(${t.event} in ('activation_recovered','administrator_management_granted')) = (${t.actorId} is null) and (${t.actorId} is null) = (${t.operatorAuditId} is not null)`,
+    ),
     index('managed_user').on(t.userId, t.createdAt),
     check(
       'management_action',
@@ -214,3 +249,10 @@ export const managementEvents = pgTable(
     ),
   ],
 );
+
+export const alertReceipts = pgTable('security_alert_receipts', {
+  eventId: uuid('event_id')
+    .primaryKey()
+    .references(() => securityEvents.id),
+  readAt: timestamp('read_at', { withTimezone: true }).defaultNow().notNull(),
+});

@@ -22,7 +22,7 @@ module.exports = async function checkManagement(
       );
     return args;
   };
-  const args = await create('MGMT', 'ADMINISTRATOR', true, true);
+  const args = await create('USR-99999888', 'ADMINISTRATOR', true, true);
   const id = args[0];
   const denied = [
     await create('NONADMIN', 'SUPERVISOR', true, true),
@@ -178,5 +178,59 @@ module.exports = async function checkManagement(
   );
   console.log(
     'Isolated management provisioning eligibility, privilege, rollback, race, replay, audit and session invalidation passed',
+  );
+  const change =
+    'SELECT public.set_management_capability($1,$2,$3,$4,$5,$6,$7)';
+  const cap = (v, key, enable = true) => [
+    ...args.slice(0, 3),
+    v,
+    key,
+    enable,
+    'TEST-42',
+  ];
+  const keys = [
+    'identity.organization.manage',
+    'identity.audit.read',
+    'identity.settings.manage',
+    'identity.staff.manage',
+    'identity.roles.manage',
+  ];
+  await assert.rejects(runtime.query(change, cap(2, keys[0])), {
+    code: '42501',
+  });
+  await assert.rejects(
+    operator.query(change, cap(2, 'identity.users.manage')),
+    { code: '22023' },
+  );
+  const v = async () =>
+    Number(
+      (
+        await admin.query(
+          'SELECT authorization_version FROM users WHERE id=$1',
+          [id],
+        )
+      ).rows[0].authorization_version,
+    );
+  let version = await v();
+  for (const key of keys) {
+    const request = cap(version, key);
+    const race = await Promise.allSettled([
+      operator.query(change, request),
+      peer.query(change, request),
+    ]);
+    assert.equal(race.filter((r) => r.status === 'fulfilled').length, 1);
+    assert.equal(await v(), ++version);
+    await assert.rejects(operator.query(change, cap(version, key)));
+    await operator.query(change, cap(version, key, false));
+    assert.equal(await v(), ++version);
+  }
+  assert.equal(
+    (
+      await admin.query(
+        "SELECT FROM identity_operator_audit WHERE target_user_id=$1 AND action LIKE 'capability_%'",
+        [id],
+      )
+    ).rowCount,
+    10,
   );
 };

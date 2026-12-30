@@ -136,6 +136,19 @@ async function run() {
           'utf8',
         );
         await migrator.query(permissions.replace(/^\\set[^\r\n]*/m, ''));
+        await database.dialect.migrate(migrations.slice(0, 11), database.session, options);
+        const baseline = await migrator.query('SELECT count(*)::int AS count FROM drizzle.__drizzle_migrations');
+        if (baseline.rows[0].count !== 11) throw new Error('Unexpected baseline');
+        await migrator.query('BEGIN');
+        await migrator.query(migrations[11].sql.join('\n'));
+        await migrator.query('ROLLBACK');
+        const rolledBack = await migrator.query("SELECT to_regprocedure('public.guard_failed_activation()') IS NULL AS absent");
+        if (!rolledBack.rows[0].absent) throw new Error('Migration rollback failed');
+        await database.dialect.migrate(migrations.slice(0, 12), database.session, options);
+        await migrator.query('BEGIN');
+        for(const file of migrations.slice(12)) await migrator.query(file.sql.join('\n'));
+        await migrator.query('ROLLBACK');
+        if(!(await migrator.query("SELECT to_regclass('public.identity_personal') IS NULL AS absent")).rows[0].absent) throw new Error('Candidate rollback failed');
         await migrate(database, options);
         await migrate(database, options);
         // Match Phase 10B's column-level runtime privileges after 0006.
@@ -161,10 +174,10 @@ async function run() {
         const journal = await migrator.query(
           'SELECT count(*)::int AS count FROM drizzle.__drizzle_migrations',
         );
-        if (journal.rows[0].count !== 11)
+        if (journal.rows[0].count !== migrations.length)
           throw new Error('Unexpected migration journal count');
         console.log(
-          'Isolated PostgreSQL: applied eleven migrations, MFA permissions, and restricted operator functions',
+          'Isolated PostgreSQL: upgraded eleven migrations to candidate, MFA permissions, and restricted operator functions',
         );
       } finally {
         await migrator.end();
@@ -424,6 +437,11 @@ async function run() {
       } finally {
         await operatorClient.end();
       }
+      stage = 'rehearsing fresh install, rollback and verified restore';
+      await require('./rehearse-restore.cjs')({
+        admin, docker, name,
+        connectAs: (db) => connect(url('identity_migrator', migrationPassword).replace('/identity_mfa_test', '/' + db)),
+      });
       await admin.query(
         'REVOKE CREATE ON DATABASE identity_mfa_test FROM identity_migrator',
       );

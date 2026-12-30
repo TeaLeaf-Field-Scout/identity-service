@@ -1,4 +1,5 @@
 import {
+  administrationKeys,
   buildRegistry,
   eligibleV1,
   isActive,
@@ -13,7 +14,7 @@ import {
 import { Authorization } from '../application/use-cases/authorization';
 import { randomUUID } from 'node:crypto';
 
-it('preserves only the three v1 capabilities and freezes the catalogue', () => {
+it('preserves the closed v1 capabilities and freezes the catalogue', () => {
   expect(reviewKeys).toEqual([
     'review.queue.read_scoped',
     'review.details.read',
@@ -23,7 +24,7 @@ it('preserves only the three v1 capabilities and freezes the catalogue', () => {
     Object.values(registry)
       .filter((d) => isActive(d.status))
       .map((d) => d.key),
-  ).toEqual([...reviewKeys, manageUsers]);
+  ).toEqual([...reviewKeys, manageUsers, ...administrationKeys]);
   expect(Object.isFrozen(registry)).toBe(true);
   expect(Object.values(registry).every(Object.isFrozen)).toBe(true);
   expect(registry[manageUsers]).toMatchObject({ mfa: true, scope: 'account' });
@@ -59,6 +60,12 @@ it('requires an exact active operation in the trusted caller namespace and role'
     expect(eligibleV1(caller, 'ADMINISTRATOR', manageUsers)).toBe(
       caller === 'Identity',
     );
+    for (const key of administrationKeys) {
+      expect(eligibleV1(caller, 'ADMINISTRATOR', key)).toBe(
+        caller === 'Identity',
+      );
+      expect(eligibleV1(caller, 'SUPERVISOR', key)).toBe(false);
+    }
     expect(eligibleV1(caller, 'SUPERVISOR', manageUsers)).toBe(false);
   }
 });

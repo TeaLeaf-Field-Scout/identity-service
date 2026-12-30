@@ -1,5 +1,5 @@
 ﻿import type { NestExpressApplication } from '@nestjs/platform-express';
-import type { Request, Response, NextFunction } from 'express';
+import { installHttpPolicy } from './http-policy';
 import { NestFactory } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
@@ -11,20 +11,6 @@ async function bootstrap() {
   const mode = configService.get<string>('NODE_ENV') ?? 'development';
   if (!['development', 'test', 'production'].includes(mode))
     throw new Error('Unsupported NODE_ENV');
-  app.disable('x-powered-by');
-  app.use((_req: Request, res: Response, next: NextFunction) => {
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('X-Frame-Options', 'DENY');
-    res.setHeader('Referrer-Policy', 'no-referrer');
-    res.setHeader('Cache-Control', 'no-store');
-    if (mode === 'production' && !_req.secure) {
-      res.status(403).json({ message: 'HTTPS required' });
-      return;
-    }
-    next();
-  });
-  app.useBodyParser('json', { limit: '100kb' });
-  app.useBodyParser('urlencoded', { limit: '100kb', extended: true });
 
   const port = configService.get<string>('PORT') ?? '3000';
   if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
@@ -46,15 +32,10 @@ async function bootstrap() {
         'WEB_APP_ORIGIN must be an HTTP or HTTPS origin without a path',
       );
     }
-    app.enableCors({
-      origin: (
-        requestOrigin: string | undefined,
-        callback: (error: Error | null, allowed: boolean) => void,
-      ) => callback(null, requestOrigin === webOrigin),
-      methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'X-Correlation-Id'],
-    });
   }
+  installHttpPolicy(app, mode, webOrigin);
+  app.useBodyParser('json', { limit: '100kb' });
+  app.useBodyParser('urlencoded', { limit: '100kb', extended: true });
   app.enableShutdownHooks();
   if (configService.get<string>('NODE_ENV') === 'development') {
     const config = new DocumentBuilder()

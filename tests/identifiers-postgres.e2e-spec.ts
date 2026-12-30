@@ -1,3 +1,5 @@
+import { OrganizationDirectory } from '../src/infrastructure/repositories/organization-directory';
+import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Client } from 'pg';
 import * as schema from '../src/infrastructure/database/schema';
@@ -78,6 +80,85 @@ suite('Public identifiers on disposable PostgreSQL', () => {
       UnresolvedIdentifier,
     );
   });
+  it('pages literal catalog results under the exact parent without expanding membership', async () => {
+    const estateId = await resolver.estateId('EST-North');
+    const subject = await resolver.userId('USR-001');
+    await drizzle(reader, { schema }).transaction(
+      async (tx) => {
+        const directory = new OrganizationDirectory(tx);
+        const filter = {
+          kind: 'divisions' as const,
+          estateId,
+          page: 1,
+          pageSize: 1,
+        };
+        const page = await directory.catalog(filter);
+        expect(page.total).toBe(2);
+        expect(page.items.map((i) => i.code)).toEqual(['DIV-7']);
+        expect(
+          (await directory.catalog({ ...filter, page: 2 })).items[0].code,
+        ).toBe('DIV-8');
+        expect(
+          (await directory.catalog({ ...filter, search: '%' })).total,
+        ).toBe(0);
+        expect(
+          (
+            await directory.catalog({
+              kind: 'estates',
+              search: 'north',
+              page: 1,
+              pageSize: 2,
+            })
+          ).items,
+        ).toEqual([{ id: estateId, code: 'EST-North' }]);
+        await expect(directory.catalog({ ...filter, page: 0 })).rejects.toThrow(
+          RangeError,
+        );
+        expect(await directory.current(subject)).toEqual([]);
+        expect(await directory.history(subject, filter)).toEqual([]);
+      },
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    );
+  });
+
+  it('distinguishes former assignments and rejects ambiguous active pairs', async () => {
+    const pair = await resolver.scope('EST-North', 'DIV-7');
+    const userId = await resolver.userId('USR-001');
+    const marker = new Error('rollback synthetic rows');
+    await expect(
+      drizzle(owner, { schema }).transaction(async (tx) => {
+        await tx
+          .select()
+          .from(schema.users)
+          .where(eq(schema.users.id, userId))
+          .for('update');
+        await tx.insert(schema.assignments).values([
+          { ...pair, userId, revokedAt: new Date(Date.now() + 1000) },
+          { ...pair, userId },
+        ]);
+        const directory = new OrganizationDirectory(tx);
+        expect(await directory.current(userId)).toHaveLength(1);
+        const history = await directory.history(userId, {
+          page: 1,
+          pageSize: 5,
+        });
+        expect(history).toHaveLength(2);
+        expect(history.filter((row) => row.revokedAt)).toHaveLength(1);
+        await expect(
+          tx.insert(schema.assignments).values({ ...pair, userId }),
+        ).rejects.toMatchObject({ cause: { code: '23505' } });
+        throw marker;
+      }),
+    ).rejects.toBe(marker);
+  });
+
+  it('keeps audit reads and trigger execution outside the runtime role', async () => {
+    const result = await reader.query(
+      "SELECT has_function_privilege(current_user,'public.guard_failed_activation()','EXECUTE') AS execute, has_table_privilege(current_user,'public.management_events','SELECT') AS read",
+    );
+    expect(result.rows).toEqual([{ execute: false, read: false }]);
+  });
+
   it('prevents duplicate bindings within the approved uniqueness domain', async () => {
     for (const sql of [
       "INSERT INTO estates(code) VALUES ('EST-North')",

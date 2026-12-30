@@ -1,4 +1,5 @@
-﻿import { Inject, Injectable } from '@nestjs/common';
+import { SecurityNotices } from '../delivery/security-notices';
+import { Inject, Injectable } from '@nestjs/common';
 import { timingSafeEqual } from 'node:crypto';
 import { and, eq, gt, isNull, lt, sql } from 'drizzle-orm';
 import type {
@@ -26,7 +27,10 @@ const valid = (digest: string, purpose: 'activation' | 'otp' | 'reset') =>
   );
 @Injectable()
 export class DrizzlePasswordRepository implements PasswordStore {
-  constructor(@Inject(DATABASE) private readonly db: Database) {}
+  constructor(
+    @Inject(DATABASE) private readonly db: Database,
+    private readonly notices: SecurityNotices,
+  ) {}
   request(company: string, proof: Proof, codeDigest: string) {
     return this.db.transaction(async (tx) => {
       const [user] = await tx
@@ -115,11 +119,11 @@ export class DrizzlePasswordRepository implements PasswordStore {
       };
     });
   }
-  replace(
+  async replace(
     passwordHash: string,
     authority: Parameters<PasswordStore['replace']>[1],
   ) {
-    return this.db.transaction(async (tx) => {
+    const changed = await this.db.transaction(async (tx) => {
       const [subject] =
         authority.purpose === 'change'
           ? await tx
@@ -161,7 +165,15 @@ export class DrizzlePasswordRepository implements PasswordStore {
       await tx
         .insert(securityEvents)
         .values({ userId: subject.id, event: 'password_changed' });
-      return true;
+      return subject.id;
     });
+    if (!changed) return false;
+    await this.notices.committed(
+      changed,
+      authority.purpose === 'activation'
+        ? 'account_activated'
+        : 'password_changed',
+    );
+    return true;
   }
 }

@@ -1,3 +1,4 @@
+import { SecurityNotices } from '../../infrastructure/delivery/security-notices';
 import { Body, Controller, HttpCode, Post, UseGuards } from '@nestjs/common';
 import { ApiResponse, ApiTags } from '@nestjs/swagger';
 import { ThrottlerGuard } from '@nestjs/throttler';
@@ -36,6 +37,7 @@ export class MfaController {
   constructor(
     private readonly mfa: AdministratorMfa,
     private readonly login: LoginUseCase,
+    private readonly notices: SecurityNotices,
   ) {}
 
   @Post('verify')
@@ -58,6 +60,10 @@ export class MfaController {
   confirm(@Body() body: MfaConfirmDto) {
     return this.mfa
       .confirmEnrollment(body.enrollmentId, body.code)
+      .then(async (result) => {
+        await this.notices.committed(result.session.user.id, 'mfa_enrolled');
+        return result;
+      })
       .catch(authFailure);
   }
 

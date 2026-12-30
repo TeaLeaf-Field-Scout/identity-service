@@ -3,6 +3,9 @@ const assert = require('node:assert/strict');
 const spec = require('../identity.openapi.json');
 const paths = spec.paths;
 const schemas = spec.components.schemas;
+assert.ok(schemas.SelfProfile.required.includes('mfaEnrolled'));
+assert.equal(schemas.SelfProfile.properties.mfaEnrolled.type, 'boolean');
+assert.ok(!schemas.SelfProfile.properties.mfaEnrolled.nullable);
 const internal = '/api/v1/internal/authorization/evaluate';
 assert.deepEqual(Object.keys(paths).filter(p => p.includes('/internal/')), [internal]);
 for (const [method, route] of [
@@ -20,7 +23,7 @@ assert.deepEqual(schemas.Evaluation.properties.permission.enum.sort(),
 for (const [name, fields] of Object.entries({
   Evaluation: 'permission estateId divisionId workspaceEstateId workspaceDivisionId',
   Decision: 'userId sessionId role authorizationVersion expiresAt authenticationMethods allowed permission estateId divisionId',
-  SelfProfile: 'companyUserId fullName email role scopes permissions',
+  SelfProfile: 'companyUserId fullName email role scopes permissions mfaEnrolled',
   DirectoryEntry: 'companyUserId fullName email role id status createdAt',
   AccountStatistics: 'totalUsers activeUsers pendingUsers estateCount divisionCount activeSessions usersByRole',
 })) {

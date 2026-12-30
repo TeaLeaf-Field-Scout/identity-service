@@ -1,6 +1,7 @@
 import type { SecurityNotice } from '../../application/ports/delivery.port';
 
 export type IdentityEmail =
+  | { kind: 'current' | 'proposed' | 'reminder'; value: string }
   | {
       kind: 'activation';
       invitation: string;
@@ -20,6 +21,9 @@ const escape = (s: string) =>
 
 export function renderIdentityEmail(message: IdentityEmail, origin: string) {
   const subject = {
+    reminder: 'Your TeaLeaf Company User ID',
+    current: 'Confirm your existing TeaLeaf email',
+    proposed: 'Verify your new TeaLeaf email',
     activation: 'Activate your TeaLeaf Field Scout account',
     recovery: 'Your TeaLeaf Field Scout password recovery code',
     enrollment: 'Administrator MFA enrollment authorization',
@@ -28,7 +32,14 @@ export function renderIdentityEmail(message: IdentityEmail, origin: string) {
   let instruction: string;
   let textAction = '';
   let htmlAction = '';
-  if (message.kind === 'activation') {
+  if ('value' in message) {
+    instruction =
+      message.kind === 'reminder'
+        ? 'Your Company User ID is shown below.'
+        : 'Enter this one-time proof in your signed-in profile within ten minutes. Never share it.';
+    textAction = message.value;
+    htmlAction = '<strong>' + escape(message.value) + '</strong>';
+  } else if (message.kind === 'activation') {
     const url = new URL('/activate', origin);
     url.searchParams.set('token', message.invitation);
     const id = message.companyUserId;
@@ -40,9 +51,11 @@ export function renderIdentityEmail(message: IdentityEmail, origin: string) {
     htmlAction = `<a href="${escape(url.href)}" style="display:inline-block;padding:14px 22px;background:#10533e;color:white;border-radius:6px;font-weight:bold">Activate account</a>`;
   } else if (message.kind === 'security') {
     instruction =
-      message.notice === 'password_changed'
-        ? 'Your account password was changed.'
-        : 'An authenticator was enrolled for your account.';
+      message.notice === 'account_activated'
+        ? 'Your TeaLeaf account was activated.'
+        : message.notice === 'password_changed'
+          ? 'Your account password was changed.'
+          : 'An authenticator was enrolled for your account.';
   } else {
     instruction =
       message.kind === 'recovery'
