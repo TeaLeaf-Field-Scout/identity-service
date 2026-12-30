@@ -5,7 +5,8 @@ export type DeliveryReceipt = Readonly<{
   status: 'relay_accepted' | 'provider_accepted' | 'captured';
   responseCode?: number;
 }>;
-export type SecurityNotice = 'password_changed' | 'mfa_enrolled';
+export type SecurityNotice =
+  'password_changed' | 'mfa_enrolled' | 'account_activated';
 
 /** Never log proofs or return them to the requesting client. */
 export class IdentityDeliveryError extends Error {
@@ -16,6 +17,11 @@ export class IdentityDeliveryError extends Error {
 }
 
 export interface IdentityDelivery {
+  sendContact?(
+    recipient: string,
+    kind: 'reminder' | 'current' | 'proposed',
+    value: string,
+  ): Promise<DeliveryReceipt>;
   sendSecurityNotice(
     userId: string,
     recipient: string,

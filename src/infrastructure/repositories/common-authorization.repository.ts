@@ -21,8 +21,8 @@ LEFT JOIN LATERAL (
  SELECT e.id AS "estateId",d.id AS "divisionId",e.code AS "estateCode",d.code AS "divisionCode",
  g.permission,g.expires_at AS "grantExpiry",g.revoked_at AS "revokedAt"
  FROM jsonb_to_recordset($3::jsonb) AS p("estateId" text,"divisionId" text)
- JOIN public.estates e ON e.code=p."estateId"
- JOIN public.divisions d ON d.estate_id=e.id AND d.code=p."divisionId"
+ JOIN public.estates e ON e.status='active' AND e.code=p."estateId"
+ JOIN public.divisions d ON d.status='active' AND d.estate_id=e.id AND d.code=p."divisionId"
  JOIN public.organizational_assignments a ON a.user_id=u.id
  AND a.estate_id=e.id AND a.division_id=d.id AND a.revoked_at IS NULL
  JOIN public.scoped_grants g ON g.assignment_id=a.id AND g.permission=$4

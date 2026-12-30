@@ -2,6 +2,8 @@
 import { and, eq, gt, isNull, or, sql, inArray } from 'drizzle-orm';
 import { DATABASE, type Database } from '../database/database.provider';
 import {
+  estates,
+  divisions,
   users as u,
   sessions as s,
   assignments as a,
@@ -12,7 +14,11 @@ import type {
   AccessStore,
   Principal,
 } from '../../application/ports/access.port';
-import { reviewKeys, manageUsers } from '../../domain/permissions';
+import {
+  administrationKeys,
+  reviewKeys,
+  manageUsers,
+} from '../../domain/permissions';
 @Injectable()
 export class DrizzleAccessRepository implements AccessStore {
   constructor(@Inject(DATABASE) private readonly db: Database) {}
@@ -50,6 +56,18 @@ export class DrizzleAccessRepository implements AccessStore {
                   revokedAt: g.revokedAt,
                 })
                 .from(a)
+                .innerJoin(
+                  estates,
+                  and(eq(estates.id, a.estateId), eq(estates.status, 'active')),
+                )
+                .innerJoin(
+                  divisions,
+                  and(
+                    eq(divisions.id, a.divisionId),
+                    eq(divisions.estateId, a.estateId),
+                    eq(divisions.status, 'active'),
+                  ),
+                )
                 .innerJoin(g, eq(a.id, g.assignmentId))
                 .where(
                   and(
@@ -69,7 +87,7 @@ export class DrizzleAccessRepository implements AccessStore {
                 .where(
                   and(
                     eq(m.userId, principal.userId),
-                    eq(m.permission, manageUsers),
+                    inArray(m.permission, [manageUsers, ...administrationKeys]),
                     isNull(m.revokedAt),
                   ),
                 )
@@ -78,7 +96,9 @@ export class DrizzleAccessRepository implements AccessStore {
           ...principal,
           ...session,
           grants,
-          permissions: permissions.map((row) => row.permission),
+          permissions: permissions.some((row) => row.permission === manageUsers)
+            ? permissions.map((row) => row.permission)
+            : [],
         };
       },
       { isolationLevel: 'repeatable read', accessMode: 'read only' },

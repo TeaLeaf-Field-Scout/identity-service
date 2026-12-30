@@ -90,7 +90,7 @@ describe('Review v1 service authentication', () => {
   it('records only the closed outcome vocabulary and omits arbitrary input', () => {
     const key = fresh(),
       instance = guard(key);
-    const audit = jest.mocked(Logger.prototype.log);
+    const audit = jest.spyOn(Logger.prototype, 'log');
     for (const [status, outcome] of [
       [200, 'allowed'],
       [400, 'invalid_request'],

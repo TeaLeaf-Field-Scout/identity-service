@@ -4,6 +4,8 @@ import {
 } from '../src/application/ports/session.port';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
+import { MFA_STORE, type MfaStore } from '../src/application/ports/mfa.port';
+import { ACCESS, type Principal } from '../src/application/ports/access.port';
 import { LOGIN_PROTECTION } from '../src/application/ports/login-protection.port';
 import type { INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
@@ -79,8 +81,40 @@ describe('Authentication HTTP endpoints', () => {
     const module = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(DATABASE_POOL)
       .useValue({ end: jest.fn().mockResolvedValue(undefined) })
+      .overrideProvider(ACCESS)
+      .useValue({
+        context: (principal: Principal) =>
+          Promise.resolve({
+            ...principal,
+            role: user.role,
+            authorizationVersion: 1,
+            expiresAt: new Date(Date.now() + 60000),
+            permissions: [],
+            grants: [],
+          }),
+      })
       .overrideProvider(DATABASE)
-      .useValue({})
+      .useValue({
+        transaction: (run: (tx: object) => Promise<unknown>) => {
+          const chain = {
+            from: jest.fn().mockReturnThis(),
+            innerJoin: jest.fn().mockReturnThis(),
+            where: jest.fn().mockReturnThis(),
+            orderBy: () => [],
+          };
+          const { companyUserId, fullName, role } = user;
+          return run({
+            select: () => ({
+              from: () => ({
+                innerJoin: () => ({
+                  where: () => [{ companyUserId, fullName, role, email: null }],
+                }),
+              }),
+            }),
+            selectDistinct: () => chain,
+          });
+        },
+      })
       .overrideProvider(LOGIN_PROTECTION)
       .useValue({ reserve: async () => true, record: jest.fn() })
       .overrideProvider(SESSION_STORE)
@@ -168,6 +202,12 @@ describe('Authentication HTTP endpoints', () => {
       .set('Authorization', two)
       .expect(204);
     await me().set('Authorization', one).expect(401);
+    for (const path of ['profile', 'security-alerts', 'login-history', 'sessions']) {
+      await request(app.getHttpServer())
+        .get('/api/v1/auth/' + path)
+        .set('Authorization', one)
+        .expect(401);
+    }
     await me().set('Authorization', two).expect(200);
   });
   it('logs in and returns only the allowed profile fields on both endpoints', async () => {
@@ -186,6 +226,26 @@ describe('Authentication HTTP endpoints', () => {
         });
       });
     await me().set('Authorization', `Bearer ${accessToken}`).expect(200, user);
+    const profile = () => request(app.getHttpServer()).get('/api/v1/auth/profile');
+    await profile().expect(401);
+    const factor = jest.spyOn(app.get<MfaStore>(MFA_STORE), 'currentVersion');
+    for (const version of [undefined, 4, undefined]) {
+      factor.mockResolvedValueOnce(version);
+      const response = await profile()
+        .query({ userId: 'another-account' })
+        .set('Authorization', 'Bearer ' + accessToken)
+        .expect(200);
+      expect(factor).toHaveBeenLastCalledWith(user.id);
+      expect(response.body).toEqual({
+        companyUserId: user.companyUserId,
+        fullName: user.fullName,
+        role: user.role,
+        email: null,
+        mfaEnrolled: version !== undefined,
+        permissions: [],
+        scopes: [],
+      });
+    }
     findById.mockRejectedValueOnce(new Error('private database error'));
     await me().set('Authorization', `Bearer ${accessToken}`).expect(503);
     expect(findById).toHaveBeenCalledWith(user.id);

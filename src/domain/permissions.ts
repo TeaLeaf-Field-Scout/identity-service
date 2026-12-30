@@ -32,6 +32,13 @@ export const reviewKeys = Object.freeze([
   'review.details.read',
 ] as const);
 export type ReviewKey = (typeof reviewKeys)[number];
+export const administrationKeys = Object.freeze([
+  'identity.organization.manage',
+  'identity.audit.read',
+  'identity.settings.manage',
+  'identity.staff.manage',
+  'identity.roles.manage',
+] as const);
 export const manageUsers = 'identity.users.manage' as const;
 
 // New accounts only. Organizational and resource scopes always require a separate grant.
@@ -85,6 +92,20 @@ const definitions = [
     description: 'Manage accounts with explicit authority',
     restrictions: 'No self-grants',
   },
+  ...administrationKeys.map(
+    (key) =>
+      ({
+        owner: 'Identity',
+        key,
+        scope: 'account',
+        workspace: false,
+        mfa: true,
+        role: 'ADMINISTRATOR',
+        status: 'active',
+        description: 'Restricted administrative operation',
+        restrictions: 'Explicit grant plus identity.users.manage and MFA',
+      }) as const,
+  ),
   {
     ...review,
     key: 'review.details.read_scoped',
@@ -220,6 +241,8 @@ export function isActive(status: Lifecycle) {
 // Eligibility is only the first gate. The trusted caller is fixed by the
 // authenticated adapter. Session, assurance, explicit grant and scope follow.
 export function eligibleV1(owner: Owner, role: Role, value: unknown): boolean {
+  if (administrationKeys.some((k) => k === value))
+    return owner === 'Identity' && role === 'ADMINISTRATOR';
   if (value !== manageUsers && !isReviewKey(value)) return false;
   const definition = registry[value];
   return (

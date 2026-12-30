@@ -196,6 +196,13 @@ export class SmtpIdentityDelivery implements IdentityDelivery {
     return this.send(recipient, { kind: 'enrollment', code: grant, expiresAt });
   }
 
+  sendContact(
+    recipient: string,
+    kind: 'reminder' | 'current' | 'proposed',
+    value: string,
+  ) {
+    return this.send(recipient, { kind, value });
+  }
   sendSecurityNotice(
     _userId: string,
     recipient: string,

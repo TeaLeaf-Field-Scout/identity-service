@@ -33,7 +33,7 @@ export function readAuthConfig(config: ConfigService) {
     issuer: required('JWT_ISSUER'),
     audience: required('JWT_AUDIENCE'),
     activationMinutes: integer('ACTIVATION_TTL_MINUTES', 1440, 1, 1440),
-    expiresIn: integer('JWT_ACCESS_TOKEN_TTL', 900, 1, 900),
+    expiresIn: integer('JWT_ACCESS_TOKEN_TTL', 900, 1, 3600),
     limit: integer('LOGIN_RATE_LIMIT', 5, 1, 100),
     windowMs: integer('LOGIN_RATE_WINDOW_SECONDS', 60, 1, 3600) * 1000,
   };

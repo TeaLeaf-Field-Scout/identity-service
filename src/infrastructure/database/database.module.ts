@@ -1,3 +1,4 @@
+import { ContactRepository } from '../repositories/contact.repository';
 import { Inject, Module, OnApplicationShutdown } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { Pool } from 'pg';
@@ -11,8 +12,8 @@ import {
 
 @Module({
   imports: [ConfigModule],
-  providers: [databasePoolProvider, databaseProvider],
-  exports: [DATABASE],
+  providers: [databasePoolProvider, databaseProvider, ContactRepository],
+  exports: [DATABASE, ContactRepository],
 })
 export class DatabaseModule implements OnApplicationShutdown {
   constructor(

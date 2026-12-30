@@ -4,10 +4,15 @@ import {
   hasExportPrerequisites,
   registry,
 } from './permissions';
-it('retains 12 definitions, three active and no Analytics role mapping', () => {
+it('includes five restricted management definitions, eight active and no Analytics role mapping', () => {
   const definitions = Object.values(registry);
-  expect(definitions).toHaveLength(12);
-  expect(definitions.filter((d) => d.status === 'active')).toHaveLength(3);
+  expect(definitions).toHaveLength(17);
+  expect(definitions.filter((d) => d.status === 'active')).toHaveLength(8);
+  expect(
+    definitions
+      .filter((d) => d.status === 'active' && d.owner !== 'Identity')
+      .map((d) => d.key),
+  ).toEqual(['review.queue.read_scoped', 'review.details.read']);
   for (const key of estateExportRequirements) {
     expect(registry[key]).toMatchObject({
       owner: 'Analytics',

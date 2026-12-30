@@ -1,4 +1,5 @@
-﻿import { Inject, Injectable } from '@nestjs/common';
+import { pairKey, resolveAssignments } from './organization-pairs';
+import { Inject, Injectable } from '@nestjs/common';
 import { DatabaseError } from 'pg';
 import {
   DrizzleQueryError,
@@ -19,7 +20,6 @@ import {
   managementEvents as events,
   scopedGrants as g,
   assignments as a,
-  divisions as d,
 } from '../database/schema';
 import {
   creationPermissions,
@@ -58,6 +58,7 @@ export class DrizzleAccountsRepository implements AccountsStore {
           eq(u.id, actor.userId),
           eq(u.role, 'ADMINISTRATOR'),
           eq(u.isActive, true),
+          eq(s.role, u.role),
           eq(s.version, u.authorizationVersion),
           eq(s.id, actor.sessionId),
           gt(s.expiresAt, sql`clock_timestamp()`),
@@ -66,7 +67,7 @@ export class DrizzleAccountsRepository implements AccountsStore {
           isNull(m.revokedAt),
         ),
       )
-      .for('share', { of: u });
+      .for('share', { of: [u, s] });
     if (!row) throw new Denied();
   }
   review(
@@ -76,7 +77,7 @@ export class DrizzleAccountsRepository implements AccountsStore {
   ) {
     return this.db.transaction(async (tx) => {
       await this.authorize(tx, actor);
-      if (id === actor.userId) throw new Denied();
+      if (id.toLowerCase() === actor.userId.toLowerCase()) throw new Denied();
       const [user] = await tx
         .select({
           version: u.authorizationVersion,
@@ -96,6 +97,7 @@ export class DrizzleAccountsRepository implements AccountsStore {
           (!user.active && update.grants.length)
         )
           throw new Conflict();
+        const memberships = await resolveAssignments(tx, id, update.grants);
         const previous = tx
           .select({ id: a.id })
           .from(a)
@@ -122,36 +124,10 @@ export class DrizzleAccountsRepository implements AccountsStore {
           )
             throw new Conflict();
           seen.add(key);
-          const [pair] = await tx
-            .select({ id: d.id })
-            .from(d)
-            .where(
-              and(eq(d.id, item.divisionId), eq(d.estateId, item.estateId)),
-            );
-          if (!pair) throw new Conflict();
-          let [assignment] = await tx
-            .select({ id: a.id })
-            .from(a)
-            .where(
-              and(
-                eq(a.userId, id),
-                eq(a.estateId, item.estateId),
-                eq(a.divisionId, item.divisionId),
-                isNull(a.revokedAt),
-              ),
-            )
-            .limit(1);
-          if (!assignment)
-            [assignment] = await tx
-              .insert(a)
-              .values({
-                userId: id,
-                estateId: item.estateId,
-                divisionId: item.divisionId,
-              })
-              .returning({ id: a.id });
+          const assignmentId = memberships.get(pairKey(item));
+          if (!assignmentId) throw new Conflict();
           await tx.insert(g).values({
-            assignmentId: assignment.id,
+            assignmentId,
             permission: item.permission,
             expiresAt,
           });
@@ -287,28 +263,47 @@ export class DrizzleAccountsRepository implements AccountsStore {
     });
   }
   transition(actor: Principal, id: string, target: Target) {
-    return this.db.transaction(async (tx) => {
-      await this.authorize(tx, actor);
-      const [row] = await tx
-        .select({ active: u.isActive, reason: u.inactiveReason })
-        .from(u)
-        .where(eq(u.id, id))
-        .for('update');
-      if (!row || !transitionAllowed(row.active, row.reason, target))
-        throw new Conflict();
-      await tx
-        .insert(events)
-        .values({ userId: id, actorId: actor.userId, event: target });
-      await tx
-        .update(u)
-        .set({
-          isActive: target === 'active',
-          inactiveReason: target === 'active' ? null : target,
-          updatedAt: sql`now()`,
-          authorizationVersion: sql`${u.authorizationVersion}+1`,
-        })
-        .where(eq(u.id, id));
-    });
+    return this.db
+      .transaction(async (tx) => {
+        if (actor.userId.toLowerCase() === id.toLowerCase()) throw new Denied();
+        // Serialize reciprocal changes before validating the surviving manager.
+        await tx
+          .select({ id: u.id })
+          .from(u)
+          .where(inArray(u.id, [actor.userId, id]))
+          .orderBy(u.id)
+          .for('update');
+        await this.authorize(tx, actor);
+        const [row] = await tx
+          .select({ active: u.isActive, reason: u.inactiveReason })
+          .from(u)
+          .where(eq(u.id, id))
+          .for('update');
+        if (!row || !transitionAllowed(row.active, row.reason, target))
+          throw new Conflict();
+        await tx
+          .insert(events)
+          .values({ userId: id, actorId: actor.userId, event: target });
+        await tx
+          .update(u)
+          .set({
+            isActive: target === 'active',
+            inactiveReason: target === 'active' ? null : target,
+            updatedAt: sql`now()`,
+            authorizationVersion: sql`${u.authorizationVersion}+1`,
+          })
+          .where(eq(u.id, id));
+      })
+      .catch((error: unknown) => {
+        const cause = error instanceof DrizzleQueryError ? error.cause : error;
+        if (
+          cause instanceof DatabaseError &&
+          cause.code === '23514' &&
+          cause.constraint === 'unresolved_activation_failure'
+        )
+          throw new Conflict();
+        throw error;
+      });
   }
   revoke(actor: Principal, id: string) {
     return this.db.transaction(async (tx) => {

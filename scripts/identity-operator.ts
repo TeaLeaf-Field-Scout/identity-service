@@ -6,6 +6,7 @@ import { isEmail } from 'class-validator';
 import { Client } from 'pg';
 import { ConfigService } from '@nestjs/config';
 import { businessId } from '../src/domain/accounts';
+import { administrationKeys, eligibleV1, isActive, registry, type Definition } from '../src/domain/permissions';
 import { proof, digest } from '../src/application/use-cases/passwords';
 import { Argon2PasswordService } from '../src/infrastructure/security/argon2-password.service';
 import { readIdentityDeliveryConfig } from '../src/infrastructure/delivery/delivery-config';
@@ -219,6 +220,65 @@ async function loadTarget(
   return account;
 }
 
+async function grantCapabilities(args: string[]) {
+  const [id, company, version, ticket, ...keys] = args;
+  const supported: Readonly<Record<string, Definition>> = registry;
+  const expected = Number(version);
+  if (!/^[A-Za-z0-9_-]{4,64}$/.test(ticket ?? '') ||
+      !Number.isSafeInteger(expected) || expected < 1 ||
+      !keys.length || new Set(keys).size !== keys.length ||
+      !keys.every(key => administrationKeys.some(k =>
+        k === key && isActive(supported[k].status) &&
+        eligibleV1('Identity', 'ADMINISTRATOR', k))))
+    throw new Error('Invalid approval parameters');
+
+  const url = new URL(process.env.IDENTITY_OPERATOR_DATABASE_URL ?? '');
+  if (url.host !== '127.0.0.1:25432' || url.search)
+    throw new Error('Local operator connection required');
+  const client = await operatorClient();
+  try {
+    const inspect = async () => {
+      const target = await loadTarget(client, id);
+      if (target.company_user_id !== company || !target.is_active ||
+          !target.factor_secret_present || target.factor_version < 1 ||
+          !target.full_name || !target.email)
+        throw new Error('Ineligible target');
+      return target;
+    };
+    const target = await inspect();
+    console.log('Verify registered Administrator:', company, target.full_name, target.email);
+    console.log('Ticket:', ticket, 'Expected authorization version:', expected);
+    console.log('Grant and revoke prior sessions:', keys.join(', '));
+    const answer = await prompt('Type GRANT ' + company + ' to confirm: ');
+    if (answer !== 'GRANT ' + company) throw new Error('Cancelled');
+
+    await client.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
+    const audits: string[] = [];
+    try {
+      const current = await inspect();
+      if (current.email !== target.email || current.full_name !== target.full_name ||
+          current.factor_version !== target.factor_version)
+        throw new Error('Target changed');
+      for (const key of keys) {
+        const result = await client.query<{ audit_id: string }>(
+          'SELECT public.set_management_capability($1::uuid,$2::text,$3::text,$4::integer,$5::text,true,$6::text) AS audit_id',
+          [id, company, target.email, expected + audits.length, key, ticket],
+        );
+        const audit = result.rows[0]?.audit_id;
+        if (!audit || audits.includes(audit)) throw new Error('Missing audit');
+        audits.push(audit);
+      }
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    }
+    console.log('Committed. Audit IDs:', audits.join(', '));
+  } finally {
+    await client.end();
+  }
+}
+
 async function grantManagement() {
   const userId = await prompt('Administrator internal user UUID: ');
   const company = await prompt('Approved Company User ID: ');
@@ -423,12 +483,13 @@ async function main() {
     return;
   }
   if (command === 'grant-management') return grantManagement();
+  if (command === 'grant-capabilities') return grantCapabilities(process.argv.slice(3));
   if (command === 'bootstrap-admin') return bootstrap();
   if (command === 'issue-mfa-grant') return issueGrant();
   if (command === 'revoke-mfa-grants') return revokeGrants();
   if (command === 'reissue-admin-activation') return reissueActivation();
   throw new Error(
-    'Use grant-management, bootstrap-admin, issue-mfa-grant, revoke-mfa-grants, or reissue-admin-activation',
+    'Use grant-capabilities, grant-management, bootstrap-admin, issue-mfa-grant, revoke-mfa-grants, or reissue-admin-activation',
   );
 }
 

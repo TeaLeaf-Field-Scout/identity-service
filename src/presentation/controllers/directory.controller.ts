@@ -1,6 +1,9 @@
+import { MFA_STORE, type MfaStore } from '../../application/ports/mfa.port';
+import { OrganizationDirectory } from '../../infrastructure/repositories/organization-directory';
 import {
   Controller,
   Get,
+  ForbiddenException,
   Header,
   Inject,
   NotFoundException,
@@ -19,6 +22,7 @@ import {
 } from '@nestjs/swagger';
 import {
   IsIn,
+  IsUUID,
   IsInt,
   IsOptional,
   IsString,
@@ -35,7 +39,6 @@ import {
 } from '../../infrastructure/database/database.provider';
 import {
   users as u,
-  assignments as a,
   estates,
   divisions,
   sessions as s,
@@ -59,6 +62,14 @@ const sorts = [
 ] as const;
 const statuses = ['active', 'inactive', 'pending', 'suspended', 'deactivated'];
 class DirectoryQuery {
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  estateId?: string;
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  divisionId?: string;
   @ApiPropertyOptional({ minimum: 1, maximum: 1000000 })
   @IsOptional()
   @Type(() => Number)
@@ -108,6 +119,7 @@ class Pair {
   @ApiProperty({ type: [String] }) permissions!: string[];
 }
 class SelfProfile extends Person {
+  @ApiProperty() mfaEnrolled!: boolean;
   @ApiProperty({ type: [Pair] }) scopes!: Pair[];
   @ApiProperty({ type: [String] }) permissions!: string[];
 }
@@ -157,6 +169,7 @@ export class DirectoryController {
   constructor(
     @Inject(DATABASE) private readonly db: Database,
     private readonly authorization: Authorization,
+    @Inject(MFA_STORE) private readonly mfa: MfaStore,
   ) {}
   @Get('auth/profile')
   @Header('Cache-Control', 'private, no-store')
@@ -165,10 +178,22 @@ export class DirectoryController {
     const ctx = await this.authorization
       .context(principal(req))
       .catch(authFailure);
+    const factor = await this.mfa.currentVersion(ctx.userId).catch(authFailure);
     return this.db.transaction(async (tx) => {
       const [user] = await tx
         .select(person)
         .from(u)
+        .innerJoin(
+          s,
+          and(
+            eq(s.userId, u.id),
+            eq(s.id, ctx.sessionId),
+            eq(s.role, u.role),
+            eq(s.version, u.authorizationVersion),
+            isNull(s.revokedAt),
+            sql`${s.expiresAt}>clock_timestamp()`,
+          ),
+        )
         .where(
           and(
             eq(u.id, ctx.userId),
@@ -177,25 +202,10 @@ export class DirectoryController {
           ),
         );
       if (!user) throw new UnauthorizedException();
-      const rows = await tx
-        .selectDistinct({
-          estateId: a.estateId,
-          divisionId: a.divisionId,
-          estateCode: estates.code,
-          divisionCode: divisions.code,
-        })
-        .from(a)
-        .innerJoin(estates, eq(estates.id, a.estateId))
-        .innerJoin(
-          divisions,
-          and(
-            eq(divisions.id, a.divisionId),
-            eq(divisions.estateId, a.estateId),
-          ),
-        )
-        .where(and(eq(a.userId, ctx.userId), isNull(a.revokedAt)));
+      const rows = await new OrganizationDirectory(tx).current(ctx.userId);
       return {
         ...user,
+        mfaEnrolled: factor !== undefined,
         permissions: ctx.permissions,
         scopes: rows.map(
           ({ estateCode, divisionCode, estateId, divisionId }) => ({
@@ -215,10 +225,25 @@ export class DirectoryController {
   @UseGuards(ManagementGuard)
   @Header('Cache-Control', 'private, no-store')
   @ApiOkResponse({ type: DirectoryPage })
-  list(@Query() q: DirectoryQuery) {
+  async list(@Query() q: DirectoryQuery, @Req() req: AuthenticatedRequest) {
+    if (q.estateId || q.divisionId) {
+      const ctx = await this.authorization
+        .context(principal(req))
+        .catch(authFailure);
+      if (!ctx.permissions.includes('identity.organization.manage'))
+        throw new ForbiddenException();
+    }
     const size = q.pageSize ?? 25;
     const term = q.search?.trim();
     const where = and(
+      q.estateId || q.divisionId
+        ? sql`exists(select 1 from public.organizational_assignments x
+      join public.estates e on e.id=x.estate_id and e.status='active'
+      join public.divisions d on d.estate_id=e.id and d.id=x.division_id and d.status='active'
+      where x.user_id=${u.id} and x.revoked_at is null
+       and (${q.estateId ?? null}::uuid is null or x.estate_id=${q.estateId ?? null}::uuid)
+       and (${q.divisionId ?? null}::uuid is null or x.division_id=${q.divisionId ?? null}::uuid))`
+        : undefined,
       q.role ? eq(u.role, q.role) : undefined,
       q.status === 'inactive'
         ? eq(u.isActive, false)

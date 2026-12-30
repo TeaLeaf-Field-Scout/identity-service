@@ -67,8 +67,8 @@ import {
 import { authFailure } from './mfa-errors';
 import { principal } from './access.controller';
 class ReviewItem {
-  @ApiProperty() @IsUUID() estateId!: string;
-  @ApiProperty() @IsUUID() divisionId!: string;
+  @ApiProperty({ format: 'uuid' }) @IsUUID() estateId!: string;
+  @ApiProperty({ format: 'uuid' }) @IsUUID() divisionId!: string;
   @ApiProperty({ enum: [...reviewKeys] })
   @IsIn(reviewKeys)
   permission!: ReviewKey;
@@ -79,7 +79,7 @@ class ReviewItem {
   expiresAt?: string;
 }
 class GrantSet {
-  @ApiProperty() @IsInt() @Min(1) version!: number;
+  @ApiProperty({ minimum: 1 }) @IsInt() @Min(1) version!: number;
   @ApiProperty({ type: [ReviewItem], maxItems: 100 })
   @IsArray()
   @ArrayMaxSize(100)
@@ -171,7 +171,17 @@ export class AccountsController {
   ) {
     return this.accounts.review(principal(req), id).catch(failure);
   }
-  @ApiOkResponse({ type: ManagedGrants }) @Put(':id/review-grants') replace(
+  @ApiResponse({
+    status: 400,
+    description: 'Invalid scope or unsupported permission',
+  })
+  @ApiOkResponse({
+    type: ManagedGrants,
+    description:
+      'Replace only explicit Supervisor Review grants at the current authorization version. Each division must belong to its specified estate. Duplicate, ambiguous or stale grants conflict.',
+  })
+  @Put(':id/review-grants')
+  replace(
     @Req() req: AuthenticatedRequest,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: GrantSet,
@@ -193,7 +203,14 @@ export class AccountsController {
   create(@Req() req: AuthenticatedRequest, @Body() body: CreateAccount) {
     return this.accounts.create(principal(req), body).catch(failure);
   }
-  @Post(':id/status') @HttpCode(204) status(
+  @ApiResponse({
+    status: 409,
+    description: 'Invalid transition or unresolved activation delivery failure',
+  })
+  @ApiResponse({ status: 204, description: '' })
+  @Post(':id/status')
+  @HttpCode(204)
+  status(
     @Req() req: AuthenticatedRequest,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: Status,

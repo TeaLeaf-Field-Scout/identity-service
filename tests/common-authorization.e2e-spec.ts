@@ -174,6 +174,15 @@ it.each([
 ])('forbids unsupported action %s', async (key) => {
   await fixture()({ permission: key, scope }).expect(403);
 });
+it.each(['Cases', 'Analytics', 'Capture'] as const)(
+  'denies %s before loading a delegated Review subject',
+  async (caller) => {
+    const current = jest.fn(async () => state);
+    await fixture({ caller, current })().expect(403);
+    expect(current).not.toHaveBeenCalled();
+  },
+);
+
 it('refuses inactive operations even in their own namespace', async () => {
   await fixture({ caller: 'Capture' })({
     permission: 'capture.observation.submit',
