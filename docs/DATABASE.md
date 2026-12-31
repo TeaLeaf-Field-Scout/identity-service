@@ -4,7 +4,7 @@ Use only a fresh, dedicated development database under the approved project. Nev
 
 ## Automated disposable verification
 
-Run `npm run check:migrations` to verify filenames, order, journal timestamps and all eleven SHA-256 hashes. Use `npm run test:postgres` with Docker and an existing postgres:17 image. It creates identity_mfa_test in an auto-removed container with random credentials and an ephemeral loopback port excluding 15432 and 25432. It upgrades a synthetic two-migration database through 0010, repeats the migrator, verifies preserved fixtures, operator-role boundaries, bootstrap/grant routines and journal count, then revokes temporary database CREATE. The harness cannot load the Phase 11B draft. Do not provide test URLs manually.
+Run `npm run check:migrations` to verify filenames, order, journal timestamps and all nineteen SHA-256 hashes. Use `npm run test:postgres` with Docker and an existing postgres:17 image. It creates identity_mfa_test in an auto-removed container with random credentials and an ephemeral loopback port excluding 15432 and 25432. It upgrades a synthetic two-migration database through 0018, repeats the migrator, verifies preserved fixtures, operator-role boundaries, bootstrap/grant routines and journal count, then revokes temporary database CREATE. The harness cannot load the Phase 11B draft. Do not provide test URLs manually.
 
 ## Operator procedure for an approved empty development volume
 
@@ -17,11 +17,11 @@ Run `npm run check:migrations` to verify filenames, order, journal timestamps an
 
 ## Preserved history
 
-0000 users, 0001 Administrator TOTP, 0002 assignments and sessions, 0003 login protection, 0004 password lifecycle, 0005 sequences and outbox, 0006 management, additive 0007 operator audit, 0008 normalized email uniqueness, 0009 restricted activation recovery and 0010 Administrator grant provisioning. Keep existing sequence allocation and grant triggers intact. Application rollback must preserve revocations, records and audit history. No destructive rollback is included.
+0000 users, 0001 Administrator TOTP, 0002 assignments and sessions, 0003 login protection, 0004 password lifecycle, 0005 sequences and outbox, 0006 management, additive 0007 operator audit, 0008 normalized email uniqueness, 0009 restricted activation recovery and 0010 Administrator grant provisioning. Migrations 0011-0018 cover activation guards, personal history, organization controls, unique active pairs, operator capabilities, verified contact changes, security alerts and operator audit retrieval. Keep existing sequence allocation and grant triggers intact. Application rollback must preserve revocations, records and audit history. No destructive rollback is included.
 
 ## Final migration evidence
 
-Eleven SQL digests and journal order are checked by the migration-integrity script. The isolated upgrade retains the pre-upgrade inactive user and encrypted MFA fixture. The dedicated runner verifies eleven journal records, operator function privileges, and first-Administrator/grant behavior before it reports success. The original database is never used by that runner. Phase 11B identifier protection remains outside the applied set.
+Verify all 19 SQL digests and the complete journal before starting the runtime. Before an upgrade, take a protected backup and test restoration in isolation. Verify role ownership, restricted privileges, sequences, audit history and encrypted MFA records. Keep the original encryption keys separately protected.
 
 Keep database sequence allocation for USR and EST with minimum three-digit padding. Division references remain estate-qualified. Never synthesize identifiers from row counts or assume gap-free numbering. Use internal UUIDs on the declared v1 management routes. Do not infer stronger database immutability guarantees from the deferred protection draft.
 
