@@ -33,7 +33,7 @@ Follow [environment setup](docs/ENVIRONMENT.md) and [database provisioning](docs
 | Location | Purpose |
 | --- | --- |
 | src | [Nest architecture and boundaries](docs/ARCHITECTURE.md) |
-| drizzle, scripts | Eleven migrations, metadata, provisioning and integrity checks |
+| drizzle, scripts | Nineteen migrations (0000-0018), metadata, provisioning and integrity checks |
 | tests, integration | Regression tests and isolated transport/signing fixtures |
 | contracts | [API contracts](contracts/README.md) and [frontend integration](docs/FRONTEND.md) |
 | docs | [Security](docs/SECURITY.md), [approval status](docs/APPROVAL-STATUS.md), [migration traceability](docs/MIGRATION.md) and [review description](docs/PR-DRAFT.md) |

@@ -1,5 +1,7 @@
 # TeaLeaf Identity integration handoff • 24 December 2026
 
+Membership and grants are separate. Assign an active estate and division pair before granting Review access. Membership alone gives no business permission.
+
 Current custom service, REST v1. Use [the checked-in OpenAPI document](../identity.openapi.json) for exact field types, required fields and unions. The v2 and mTLS prototypes are isolated tests, absent from bootstrap. Planning documents are not deployed contracts.
 
 ## Handoff 1.2
@@ -32,7 +34,7 @@ LoginResponseDto has accessToken, tokenType Bearer, expiresIn seconds, and user 
 
 ## Token and session checks
 
-Verified development configuration and JwtTokenService.issue agree on HS256, issuer tealeaf-identity-dev, web audience tealeaf-client-dev and mobile audience tealeaf-client-dev-mobile. JWT_ACCESS_TOKEN_TTL is 900 seconds in the local configuration. The isolated Jest environment uses 60. Use expiresIn and exp from the actual issuance. No real employee token was requested for this verification.
+The standard service uses HS256. Configure JWT_ISSUER and JWT_AUDIENCE. Mobile appends -mobile to the audience. JWT_ACCESS_TOKEN_TTL defaults to 900 seconds and accepts 1 through 3600. Use expiresIn and exp from actual issuance.
 
 Claims are iss, aud, sub (internal user UUID), iat and exp (Unix seconds), sid (session UUID), jti (token UUID), version (positive authorization version), amr ([pwd] or [pwd, otp]) and mfaVersion only for Administrator assurance. No role, company ID or assignment claims. The verifier restricts issuer, audiences and algorithm, rejects future iat and excessive lifetime and sets no clock tolerance. Keep clocks synchronized. The DB checks active state, role, session ownership, revocation, expiry and current authorization version. Password, role and active-state changes advance the version. Grant changes can invalidate existing sessions. A decoded token is never an authorization decision.
 

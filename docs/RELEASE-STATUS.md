@@ -1,4 +1,8 @@
-# Identity implementation audit
+# Identity through migration 0018
+
+The current v1 specification includes personal security alerts, assigned permissions and sanitized operator capability events in the administrative audit feed. Check the 64 operations in identity.openapi.json and the 19 migration entries using npm run check:migrations.
+
+## Historical implementation audit
 
 26 December 2026. Local development, API v1. See IDENTITY-INTEGRATION.md, contracts/V1-REGISTRY.md and identity.openapi.json. Run node scripts/verify-handoff.cjs from the package root.
 
