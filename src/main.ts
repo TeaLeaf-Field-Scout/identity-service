@@ -7,6 +7,10 @@ import { AppModule } from './app.module';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  if (process.env.CENTRAL_SERVICE === 'identity') {
+    const adapter = '../authority.cjs';
+    await (await import(adapter)).default.install(app);
+  }
   const configService = app.get(ConfigService);
   const mode = configService.get<string>('NODE_ENV') ?? 'development';
   if (!['development', 'test', 'production'].includes(mode))
@@ -47,6 +51,9 @@ async function bootstrap() {
       SwaggerModule.createDocument(app, config),
     );
   }
-  await app.listen(Number(port), '127.0.0.1');
+  await app.listen(
+    Number(port),
+    process.env.CENTRAL_SERVICE === 'identity' ? '0.0.0.0' : '127.0.0.1',
+  );
 }
 void bootstrap();

@@ -12,3 +12,4 @@
 **/*.secret.ts
 **/secrets/**
 **/credentials/**
+!authority.cjs

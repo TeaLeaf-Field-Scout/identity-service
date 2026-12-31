@@ -8,6 +8,12 @@ import type {
 } from '../../application/ports/token-service.port';
 import type { readAuthConfig } from './auth-config';
 
+import { readFileSync } from 'node:fs';
+const central = process.env.CENTRAL_SERVICE === 'identity';
+const signing = central ? readFileSync('/run/sign.pem') : undefined;
+const verifying = central ? readFileSync('/run/verify.pem') : undefined;
+const kid = process.env.CENTRAL_KID;
+if (central && !kid) throw new Error('Missing signing key ID');
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 export class JwtTokenService implements TokenService {
@@ -39,11 +45,12 @@ export class JwtTokenService implements TokenService {
         mfaVersion,
       },
       {
-        secret,
+        secret: signing ?? secret,
+        ...(central ? { keyid: kid } : {}),
         issuer,
         audience: role === 'FIELD_WORKER' ? audience + '-mobile' : audience,
         expiresIn,
-        algorithm: 'HS256',
+        algorithm: central ? 'RS256' : 'HS256',
         subject: id,
       },
     );
@@ -58,6 +65,15 @@ export class JwtTokenService implements TokenService {
   async verify(accessToken: string) {
     const { secret, issuer, audience } = this.config;
     try {
+      if (
+        central &&
+        (
+          this.jwt.decode(accessToken, { complete: true }) as {
+            header?: { kid?: string };
+          } | null
+        )?.header?.kid !== kid
+      )
+        return;
       const claims = await this.jwt.verifyAsync<{
         sub?: unknown;
         aud?: unknown;
@@ -69,10 +85,10 @@ export class JwtTokenService implements TokenService {
         amr?: unknown;
         mfaVersion?: unknown;
       }>(accessToken, {
-        secret,
+        secret: verifying ?? secret,
         issuer,
         audience: [audience, audience + '-mobile'],
-        algorithms: ['HS256'],
+        algorithms: central ? ['RS256'] : ['HS256'],
       });
       if (
         !Number.isSafeInteger(claims.exp) ||

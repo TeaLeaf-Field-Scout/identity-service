@@ -43,3 +43,5 @@ The reserved migrations directory is a starter marker. Drizzle reads only drizzl
 ## Integration readiness
 
 Use [the v1 contract](identity.openapi.json), [current integration guide](docs/IDENTITY-INTEGRATION.md), [registration and mail modes](docs/REGISTRATION-DELIVERY.md) and [release review](docs/RELEASE-STATUS.md). Run node scripts/verify-handoff.cjs to check the protected wire surface. The private SMTP host and operator secrets are separately provisioned. Cloud deployment is deferred.
+
+See [Central Identity](docs/CENTRAL.md) for optional RS256, JWKS and private service authorization.
