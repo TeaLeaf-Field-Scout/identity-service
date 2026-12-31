@@ -30,6 +30,13 @@ test('central issuer and private authority use the same public key and enforce R
   };
   const sessions = [];
   const issuer = new JwtTokenService(jwt, cfg, {
+    active: async (key) =>
+      sessions.some(
+        ([row]) =>
+          row.id === key.id &&
+          row.userId === key.userId &&
+          row.version === key.version,
+      ),
     create: async (...args) => {
       sessions.push(args);
     },
@@ -65,6 +72,8 @@ test('central issuer and private authority use the same public key and enforce R
   ]) {
     assert.equal(await issuer.verify(jwt.sign(payload, options)), undefined);
   }
+  sessions.length = 0;
+  assert.equal(await issuer.verify(accessToken), undefined);
   let endpoint, listener;
   t.mock.method(require('node:https'), 'createServer', (opts) => {
     assert.equal(opts.requestCert, true);
